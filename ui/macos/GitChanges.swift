@@ -35,6 +35,12 @@ struct ChangedFile {
     }
 }
 
+struct RecentCommit {
+    let id: String
+    let date: String
+    let subject: String
+}
+
 struct CommitComparison {
     let base: String?
     let target: String
@@ -110,13 +116,49 @@ struct GitChanges {
         return sha
     }
 
-    func compare(target: String, base: String? = nil) throws -> CommitComparison {
+    private func checkRoot() throws {
         let top: Data
         do { top = try run(["rev-parse", "--show-toplevel"]) }
         catch ChangeReviewError.commandFailed { throw ChangeReviewError.notRepository }
         let topPath = String(decoding: top, as: UTF8.self).trimmingCharacters(in: .newlines)
         guard URL(fileURLWithPath: topPath).resolvingSymlinksInPath().path
                 == root.resolvingSymlinksInPath().path else { throw ChangeReviewError.notRepository }
+    }
+
+    // Walk only local history reachable from the current checkout.
+    func recentCommits() throws -> [RecentCommit] {
+        try checkRoot()
+        let head: String
+        do { head = try resolve("HEAD") }
+        catch ChangeReviewError.invalidRevision {
+            let symbolic = try run(["symbolic-ref", "--quiet", "HEAD"])
+            let ref = String(decoding: symbolic, as: UTF8.self).trimmingCharacters(in: .newlines)
+            do { _ = try run(["show-ref", "--verify", "--quiet", ref]) }
+            catch ChangeReviewError.commandFailed { return [] }
+            throw ChangeReviewError.invalidRevision("HEAD")
+        }
+        let output = try run([
+            "log", "--max-count=40", "--no-notes", "--no-show-signature",
+            "--format=%H%x00%as%x00%s", "-z", head, "--",
+        ])
+        guard output.isEmpty || output.last == 0 else { throw ChangeReviewError.malformed }
+        let fields = output.split(separator: 0, omittingEmptySubsequences: false).dropLast()
+        guard fields.count % 3 == 0 else { throw ChangeReviewError.malformed }
+        var commits: [RecentCommit] = []
+        var fieldsIterator = fields.makeIterator()
+        while let id = fieldsIterator.next(), let date = fieldsIterator.next(), let subject = fieldsIterator.next() {
+            let identifier = String(decoding: id, as: UTF8.self)
+            guard identifier.range(of: "^([0-9a-f]{40}|[0-9a-f]{64})$", options: .regularExpression) != nil else {
+                throw ChangeReviewError.malformed
+            }
+            commits.append(RecentCommit(id: identifier, date: String(decoding: date, as: UTF8.self),
+                                        subject: String(decoding: subject, as: UTF8.self)))
+        }
+        return commits
+    }
+
+    func compare(target: String, base: String? = nil) throws -> CommitComparison {
+        try checkRoot()
         let tip = try resolve(target)
         let source: String?
         if let base {

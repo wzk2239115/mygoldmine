@@ -677,10 +677,13 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             }
             let git = GitChanges(root: folder)
             let comparison = try git.compare(target: "HEAD")
+            let history = try git.recentCommits()
             let explicit = try git.compare(target: "HEAD", base: "HEAD~1")
             let initial = try git.compare(target: "HEAD~1")
             let diff = try git.patch(comparison, path: "main.txt")
-            guard comparison.target == explicit.target, comparison.base == explicit.base,
+            guard history.count == 2, history.map(\.subject) == ["updated fixture", "initial fixture"],
+                  history[0].id == comparison.target, history[1].id == comparison.base,
+                  comparison.target == explicit.target, comparison.base == explicit.base,
                   initial.base == nil, initial.files.first?.status == "A",
                   comparison.files.count == 1, comparison.files.first?.path == "main.txt",
                   comparison.files.first?.added == 1, comparison.files.first?.removed == 1,

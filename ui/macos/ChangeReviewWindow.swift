@@ -6,6 +6,10 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
     private let mode = NSPopUpButton()
     private let base = NSTextField(string: "HEAD~1")
     private let target = NSTextField(string: "HEAD")
+    private let basePicker = NSPopUpButton()
+    private let targetPicker = NSPopUpButton()
+    private let historyStatus = NSTextField(wrappingLabelWithString: "")
+    private lazy var refresh = NSButton(title: "刷新提交", target: self, action: #selector(loadHistory))
     private let status = NSTextField(wrappingLabelWithString: "输入本地提交编号、分支或标签。")
     private let table = NSTableView()
     private let patch: NSTextView
@@ -33,7 +37,13 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         base.widthAnchor.constraint(greaterThanOrEqualToConstant: 116).isActive = true
         target.widthAnchor.constraint(greaterThanOrEqualToConstant: 130).isActive = true
         reviewButton.keyEquivalent = "\r"
+        configurePicker(basePicker, label: "从本地提交选择起始版本")
+        configurePicker(targetPicker, label: "从本地提交选择目标版本")
         updateMode()
+        let picks = NSStackView(views: [basePicker, targetPicker, refresh])
+        picks.alignment = .centerY
+        picks.spacing = 8
+        historyStatus.textColor = .secondaryLabelColor
         let controls = NSStackView(views: [
             mode, NSTextField(labelWithString: "起始"), base,
             NSTextField(labelWithString: "目标"), target, reviewButton,
@@ -70,7 +80,7 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         editor.borderType = .bezelBorder
         status.textColor = .secondaryLabelColor
 
-        let layout = NSStackView(views: [controls, status, files, editor])
+        let layout = NSStackView(views: [controls, picks, historyStatus, status, files, editor])
         layout.orientation = .vertical
         layout.alignment = .leading
         layout.spacing = 10
@@ -83,14 +93,72 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
             layout.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
             layout.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
         ])
-        for view in [controls, status, files, editor] {
+        for view in [controls, picks, historyStatus, status, files, editor] {
             view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
         }
         window.contentView = root
         window.center()
+        loadHistory()
     }
 
-    @objc private func updateMode() { base.isEnabled = mode.indexOfSelectedItem == 1 }
+    private func configurePicker(_ picker: NSPopUpButton, label: String) {
+        picker.setAccessibilityLabel(label)
+        picker.target = self
+        picker.action = #selector(chooseHistory(_:))
+        picker.widthAnchor.constraint(equalToConstant: 240).isActive = true
+    }
+
+    @objc private func updateMode() {
+        base.isEnabled = mode.indexOfSelectedItem == 1
+        basePicker.isEnabled = base.isEnabled && basePicker.numberOfItems > 1
+    }
+
+    @objc private func loadHistory() {
+        refresh.isEnabled = false
+        historyStatus.stringValue = "正在读取最近的本地提交…"
+        DispatchQueue.global(qos: .userInitiated).async { [reader, weak self] in
+            let result = Result { try reader.recentCommits() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                refresh.isEnabled = true
+                switch result {
+                case .success(let commits):
+                    populate(commits)
+                    historyStatus.stringValue = commits.isEmpty
+                        ? "当前分支还没有提交。"
+                        : "展示最近 \(commits.count) 个提交。也可以直接输入本地分支、标签或提交编号。"
+                case .failure(let error):
+                    populate([])
+                    historyStatus.stringValue = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func populate(_ commits: [RecentCommit]) {
+        for (picker, placeholder) in [(basePicker, "选择起始提交…"), (targetPicker, "选择目标提交…")] {
+            picker.removeAllItems()
+            picker.addItem(withTitle: placeholder)
+            picker.lastItem?.isEnabled = false
+            for commit in commits {
+                let prefix = commit.id.prefix(12)
+                let subject = String(commit.subject.prefix(64))
+                picker.addItem(withTitle: "\(prefix) · \(commit.date) · \(subject)")
+                picker.lastItem?.representedObject = commit.id
+                picker.lastItem?.toolTip = commit.subject
+            }
+            picker.selectItem(at: 0)
+            picker.isEnabled = !commits.isEmpty
+        }
+        updateMode()
+    }
+
+    @objc private func chooseHistory(_ sender: NSPopUpButton) {
+        guard let id = sender.selectedItem?.representedObject as? String else { return }
+        (sender === basePicker ? base : target).stringValue = id
+        sender.selectItem(at: 0)
+    }
+
 
     @objc private func review() {
         let token = UUID()
@@ -139,7 +207,10 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
     func tableViewSelectionDidChange(_ notification: Notification) {
         selectedPatch = UUID()
         let token = selectedPatch
-        guard let comparison, comparison.files.indices.contains(table.selectedRow) else { return }
+        guard let comparison, comparison.files.indices.contains(table.selectedRow) else {
+            patch.string = ""
+            return
+        }
         guard let path = comparison.files[table.selectedRow].validPath else {
             patch.string = "文件名不是有效的 UTF-8 文本，无法在应用中打开差异。"
             return
