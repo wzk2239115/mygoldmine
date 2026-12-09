@@ -476,6 +476,7 @@ async function main(root, fixture) {
     await sleep(150);
     assert.equal(await cdp.evaluate("document.querySelector('.page-title h1').innerText"), '系统架构');
     assert.match(await cdp.evaluate("document.querySelector('.arch-view').innerText"), /用户确认后，应用将选定范围的文本差异发送给模型/);
+    assert.match(await cdp.evaluate("document.querySelector('.arch-view').innerText"), /没有导入运行记录时，各阶段显示“无记录”/);
     assert.ok(await cdp.evaluate("document.body.innerText.includes('.runtime/state/') && document.body.innerText.includes('.runtime/work/')"));
     assert.equal(await cdp.evaluate("document.querySelectorAll('.arch-zone-card').length"), 5);
     assert.equal(await cdp.evaluate("document.querySelectorAll('.arch-stage, .arch-component').length"), 0);

@@ -1,5 +1,46 @@
 import Foundation
 
+struct StageRecord: Codable {
+    struct Node: Codable {
+        let id: String
+        let status: String
+    }
+
+    static let stages = [
+        ("environment", "环境构建"), ("orchestrator", "安全审计编排"),
+        ("visual", "攻击场景设计"), ("verify", "蓝队验证"),
+        ("redteam-lab", "红队场景构建"), ("redteam-agent", "红队执行"),
+        ("judge", "独立审核"), ("learner", "经验学习"),
+    ]
+    static let statusLabels = [
+        "completed": "已完成", "degraded": "降级", "blocked": "受阻", "failed": "失败",
+        "running": "运行中", "pending": "等待", "stopped": "已中断",
+        "not_started": "未执行", "skipped": "已跳过",
+    ]
+
+    let project: String
+    let runId: String
+    let nodes: [Node]
+
+    static func read(_ text: String) throws -> Self {
+        let record = try JSONDecoder().decode(Self.self, from: Data(text.utf8))
+        guard [record.project, record.runId].allSatisfy({
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 128
+                && !$0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        }), record.nodes.count == stages.count, Set(record.nodes.map(\.id)) == Set(stages.map { $0.0 }),
+              record.nodes.allSatisfy({ statusLabels[$0.status] != nil }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return record
+    }
+
+    var orderedStatuses: [String] {
+        Self.stages.map { stage in
+            nodes.first(where: { $0.id == stage.0 }).flatMap { Self.statusLabels[$0.status] } ?? "无记录"
+        }
+    }
+}
+
 struct FileInventory: Codable {
     let files: [String]
     let fileCount: Int
@@ -55,6 +96,7 @@ struct LocalProject: Codable {
     var inventory: FileInventory
     var note = ""
     var reportPaths: [String] = []
+    var stageRecord: StageRecord?
 
     var title: String { URL(fileURLWithPath: path).lastPathComponent }
 }

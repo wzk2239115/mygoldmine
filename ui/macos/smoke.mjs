@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { buildAgenticPipeline } from '../server/agentic-pipeline.mjs';
 
 if (process.platform !== 'darwin' || !process.argv[2]) throw Error('请指定要验证的安装镜像。');
 const root = await mkdtemp(path.join(await realpath(tmpdir()), 'goldmine-smoke-'));
@@ -50,6 +51,14 @@ try {
   git('commit', '-q', '-m', 'updated fixture');
   await writeFile(path.join(project, '.ignored'), '隐藏文件');
   await symlink(report, path.join(project, 'external-report.md'));
+  const runDir = path.join(root, 'runs', 'fixture-project', 'fixture-run');
+  await mkdir(runDir, { recursive: true });
+  await mkdir(runDir + '.meta');
+  await writeFile(path.join(runDir + '.meta', 'status.json'), '{"env_status":"ready"}');
+  await writeFile(path.join(root, 'pipeline.json'), JSON.stringify(buildAgenticPipeline({
+    runDir, project: 'fixture-project', projectName: '固定项目', runId: 'fixture-run',
+    state: 'completed', isLive: false,
+  })));
   app = spawn(path.join(bundle, 'Contents/MacOS/GoldMine'), ['--self-test', report], {
     env: { HOME: root, PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -59,15 +68,18 @@ try {
   let projectChecked = false;
   let changesChecked = false;
   let reviewChecked = false;
+  let stagesChecked = false;
   for await (const line of createInterface({ input: app.stdout })) {
     console.log(line);
     reportChecked ||= line === '原生窗口、示例报告和本地报告检查通过。';
     projectChecked ||= line === '项目导入、文件清点、报告关联和备注保存检查通过。';
     changesChecked ||= line === '提交、版本比较及文件差异检查通过。';
     reviewChecked ||= line === '提交选择、发送确认和原生审阅报告检查通过（固定模型响应）。';
+    stagesChecked ||= line === '项目阶段空状态、导入和持久化检查通过。';
   }
   assert.deepEqual(await exited, [0, null], '应用自检未正常退出');
-  assert.ok(reportChecked && projectChecked && changesChecked && reviewChecked, '缺少界面、报告、项目、代码变更或审阅验证记录');
+  assert.ok(reportChecked && projectChecked && changesChecked && reviewChecked && stagesChecked,
+    '缺少项目、阶段状态、报告或代码变更验证记录');
   assert.equal(await readFile(report, 'utf8'), expected);
   assert.equal(await readFile(path.join(project, 'main.txt'), 'utf8'), '固定项目文件');
   console.log('安装镜像验证通过，原生应用已退出。');

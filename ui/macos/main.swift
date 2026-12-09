@@ -1,11 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
 
-struct Stage: Decodable {
-    let name: String
-    let status: String
-}
-
 struct Finding: Decodable {
     let id: String
     let title: String
@@ -20,7 +15,6 @@ struct Finding: Decodable {
 struct Snapshot: Decodable {
     struct ReportRecord: Decodable { let findings: [Finding] }
     let record: ReportRecord
-    let overview: [Stage]
     let report: String
 }
 
@@ -31,7 +25,7 @@ struct BoardItem {
     let content: Content
 
     enum Content {
-        case overview([Stage])
+        case overview
         case findings([Finding])
         case report(String, markdown: Bool)
         case project(UUID)
@@ -76,6 +70,8 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var scanning = false
     private var preview: NSTextView?
     private var overviewRows: [NSView] = []
+    private var overviewProjectID: UUID?
+    private var overviewSummary: NSTextField?
     private var failed = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -119,13 +115,13 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard let record = parsed?["record"] else { throw CocoaError(.fileReadCorruptFile) }
         let recordData = try JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys])
         sampleItems = [
-            BoardItem(title: "阶段概览", subtitle: "内置演示 · 八个阶段", icon: "square.grid.2x2",
-                      content: .overview(snapshot.overview)),
-            BoardItem(title: "候选问题", subtitle: "内置演示 · 可搜索", icon: "tablecells",
+            BoardItem(title: "阶段概览", subtitle: "项目运行记录", icon: "square.grid.2x2",
+                      content: .overview),
+            BoardItem(title: "示例候选问题", subtitle: "随应用附带的示例", icon: "tablecells",
                       content: .findings(snapshot.record.findings)),
-            BoardItem(title: "审计报告", subtitle: "内置演示 · Markdown", icon: "doc.text",
+            BoardItem(title: "示例审计报告", subtitle: "随应用附带的示例", icon: "doc.text",
                       content: .report(snapshot.report, markdown: true)),
-            BoardItem(title: "报告数据", subtitle: "内置演示 · JSON", icon: "curlybraces",
+            BoardItem(title: "示例报告数据", subtitle: "随应用附带的示例", icon: "curlybraces",
                       content: .report(String(decoding: recordData, as: UTF8.self), markdown: false)),
         ]
     }
@@ -259,11 +255,12 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         detail.subviews.forEach { $0.removeFromSuperview() }
         preview = nil
         overviewRows.removeAll()
+        overviewSummary = nil
         inspectedProject = nil
         noteEditor = nil
         findingList = nil
         switch item.content {
-        case .overview(let stages): showOverview(stages)
+        case .overview: showOverview()
         case .findings(let entries):
             let list = FindingList(entries)
             findingList = list
@@ -277,20 +274,35 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
-    private func showOverview(_ stages: [Stage]) {
-        let completed = stages.filter { $0.status == "已完成" }.count
-        let blocked = stages.filter { $0.status == "受阻" }.count
-        let summary = NSTextField(labelWithString: "完成 \(completed) / \(stages.count)    受阻 \(blocked)")
+    private func showOverview() {
+        let selected = projects.firstIndex(where: { $0.id == overviewProjectID }) ?? 0
+        let picker = NSPopUpButton()
+        picker.setAccessibilityLabel("查看阶段状态的项目")
+        for project in projects {
+            let slug = projects.filter { $0.title == project.title }.count > 1 ? project.path : project.title
+            picker.menu?.addItem(NSMenuItem(title: slug, action: nil, keyEquivalent: ""))
+        }
+        picker.target = self
+        picker.action = #selector(selectOverviewProject(_:))
+        if projects.indices.contains(selected) { picker.selectItem(at: selected) }
+        let project = projects.indices.contains(selected) ? projects[selected] : nil
+        overviewProjectID = project?.id
+        let record = project?.stageRecord
+        let summary = NSTextField(wrappingLabelWithString: record.map {
+            "已导入运行快照 · \($0.project) / \($0.runId) · 完成 \($0.orderedStatuses.filter { $0 == "已完成" }.count) / 8"
+        } ?? (project == nil ? "请先添加本地项目。" : "此项目尚无运行记录。"))
+        overviewSummary = summary
         summary.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         summary.textColor = .secondaryLabelColor
-        let cards = stages.enumerated().map { index, stage -> NSView in
+        let statuses = record?.orderedStatuses
+        let cards = StageRecord.stages.enumerated().map { index, stage -> NSView in
             let number = NSTextField(labelWithString: String(format: "%02d", index + 1))
             number.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             number.textColor = .secondaryLabelColor
-            let title = NSTextField(wrappingLabelWithString: stage.name)
+            let title = NSTextField(wrappingLabelWithString: stage.1)
             title.font = .systemFont(ofSize: 15, weight: .semibold)
-            let status = NSTextField(labelWithString: stage.status)
-            status.textColor = stage.status == "受阻" ? .systemOrange : .secondaryLabelColor
+            let status = NSTextField(labelWithString: statuses?[index] ?? "无记录")
+            status.textColor = status.stringValue == "受阻" ? .systemOrange : .secondaryLabelColor
             let card = NSBox()
             card.boxType = .custom
             card.cornerRadius = 9
@@ -318,12 +330,50 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             row.distribution = .fillEqually
             return row
         }
-        let sampleLabel = NSTextField(wrappingLabelWithString: "此处展示内置示例的阶段状态。添加本地项目后，可在左侧查看实际文件清单和关联报告。")
-        sampleLabel.textColor = .secondaryLabelColor
-        let body = stack([summary] + rows + [sampleLabel, NSView()], spacing: 14)
+        let importButton = NSButton(title: "导入阶段记录…", target: self, action: #selector(chooseStageRecord))
+        let actions = NSStackView(views: [picker, importButton])
+        actions.spacing = 8
+        actions.isHidden = project == nil
+        let note = NSTextField(wrappingLabelWithString: "导入项目只清点文件。此处可查看手动导入的运行快照，状态不会实时更新。")
+        note.textColor = .secondaryLabelColor
+        let body = stack([actions, summary] + rows + [note, NSView()], spacing: 14)
         pin(body, in: detail)
         for row in rows { row.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
-        sampleLabel.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+        note.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+        summary.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+        picker.widthAnchor.constraint(lessThanOrEqualToConstant: 250).isActive = true
+    }
+
+    @objc private func selectOverviewProject(_ sender: NSPopUpButton) {
+        guard projects.indices.contains(sender.indexOfSelectedItem) else { return }
+        overviewProjectID = projects[sender.indexOfSelectedItem].id
+        selectRow(0)
+    }
+
+    @objc private func showProjectStages() {
+        overviewProjectID = inspectedProject
+        selectRow(0)
+    }
+
+    @objc private func chooseStageRecord() {
+        guard let window, let id = overviewProjectID else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard let self, result == .OK, let file = panel.url else { return }
+            do { try self.importStageRecord(file, to: id) }
+            catch { self.showError("无法导入阶段记录。请选择包含八个有效阶段的项目运行数据。") }
+        }
+    }
+
+    private func importStageRecord(_ file: URL, to id: UUID) throws {
+        let record = try StageRecord.read(readReport(file))
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        var next = projects
+        next[index].stageRecord = record
+        try updateWorkspace(next)
+        overviewProjectID = id
+        selectRow(0)
     }
 
     private func showReport(_ text: String, markdown: Bool) {
@@ -376,7 +426,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         theme.selectItem(at: (BoardTheme(rawValue: preferences.integer(forKey: themeKey)) ?? .system).rawValue)
         theme.setAccessibilityLabel("外观")
         let landing = NSPopUpButton()
-        landing.addItems(withTitles: ["阶段概览", "候选问题"])
+        landing.addItems(withTitles: ["阶段概览", "示例候选问题"])
         let landingValue = preferences.integer(forKey: launchPageKey)
         landing.selectItem(at: (0...1).contains(landingValue) ? landingValue : 0)
         landing.setAccessibilityLabel("启动页")
@@ -532,6 +582,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let tools = NSStackView(views: [
             NSButton(title: "重新清点", target: self, action: #selector(rescanProject)),
             NSButton(title: "查看代码变更…", target: self, action: #selector(showChangeReview)),
+            NSButton(title: "查看阶段状态", target: self, action: #selector(showProjectStages)),
             NSButton(title: "关联本地报告…", target: self, action: #selector(attachReport)),
         ])
         tools.spacing = 10
@@ -626,6 +677,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @MainActor private func runSmoke() async {
         do {
             guard window?.isVisible == true, overviewRows.count == 8,
+                  overviewSummary?.stringValue == "请先添加本地项目。",
                   let pane = contentPane, pane.bounds.width >= 445 else {
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "窗口与阶段概览"])
             }
@@ -665,6 +717,17 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             guard let project = projects.first, inspectedProject == project.id, noteEditor != nil else {
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "项目视图"])
             }
+            showProjectStages()
+            guard overviewSummary?.stringValue == "此项目尚无运行记录。" else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let pipeline = report.deletingLastPathComponent().appendingPathComponent("pipeline.json")
+            try importStageRecord(pipeline, to: project.id)
+            guard overviewSummary?.stringValue.contains("fixture-project / fixture-run") == true,
+                  try workspace?.load().first?.stageRecord?.orderedStatuses.first == "已完成" else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            print("项目阶段空状态、导入和持久化检查通过。")
             try storeNote("固定项目备注", for: project.id)
             try linkReport(report, to: project.id)
             let saved = try workspace?.load()
