@@ -38,7 +38,7 @@ def prepare_verify_work(repo, project, task, output):
 
 
 def relocate(repo, name, destination):
-    """Linux renameat2 交换两个名称，无不存在窗口；锁和打开文件保持同一 inode。"""
+    """在 Linux 上通过 renameat2 原子交换两个名称。锁和已打开文件仍指向原来的 inode。"""
     repo = Path(repo).resolve()
     source, target = repo / name, repo / destination
     if source.is_symlink():

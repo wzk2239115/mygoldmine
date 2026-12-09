@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { prepareSystemFixture } from './system-fixture.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const PORT = Number(process.env.SYSTEM_TEST_PORT || 18987);
@@ -65,10 +70,16 @@ class Cdp {
   }
 }
 
-function startServer() {
+function startServer(root, ui) {
   const child = spawn(process.execPath, ['server/index.mjs'], {
-    cwd: new URL('..', import.meta.url).pathname,
-    env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', REFINE_WORKER: '0' },
+    cwd: ui,
+    env: {
+      HOME: root,
+      PATH: process.env.PATH,
+      PORT: String(PORT),
+      HOST: '127.0.0.1',
+      CCUI_URL: 'http://127.0.0.1:1',
+    },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   child.stdout.on('data', () => {});
@@ -76,53 +87,94 @@ function startServer() {
   return child;
 }
 
-function startBrowser() {
+function startBrowser(profile) {
   if (!existsSync(CHROME)) throw new Error(`chrome not found: ${CHROME}`);
   const child = spawn(CHROME, [
+    '--headless',
     '--no-sandbox',
+    '--disable-background-networking',
     '--disable-gpu',
     '--disable-dev-shm-usage',
     '--window-size=1440,1000',
-    '--remote-debugging-port=19222',
-    `--user-data-dir=/tmp/mygoldmine-system-test-${process.pid}`,
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
     'about:blank'
-  ], { stdio: ['ignore', 'ignore', 'ignore'] });
+  ], {
+    env: { HOME: path.dirname(profile), PATH: process.env.PATH },
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
   return child;
 }
 
-async function openPage() {
-  const response = await fetch('http://127.0.0.1:19222/json/new?about:blank', { method: 'PUT' });
+async function browserEndpoint(profile, browser) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (browser.exitCode !== null) throw Error('测试浏览器提前退出');
+    try {
+      const [port] = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n');
+      if (/^\d+$/.test(port)) return `http://127.0.0.1:${port}`;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    await sleep(100);
+  }
+  throw Error('未取得测试浏览器调试端口');
+}
+
+async function stop(child) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGKILL');
+  await exited;
+}
+
+async function openPage(endpoint) {
+  const response = await fetch(`${endpoint}/json/new?about:blank`, { method: 'PUT' });
   const target = await response.json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
   await cdp.connect();
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   return cdp;
 }
 
-async function main() {
-  const board = await waitFor(`${BASE}/api/health`).then(() => fetch(`${BASE}/api/board`)).then((response) => response.json());
+async function main(root, fixture) {
+  await waitFor(`${BASE}/api/health`);
+  const health = await fetch(`${BASE}/api/health`).then(response => response.json());
+  assert.equal(health.repoRoot, root, '界面测试必须连接到隔离的服务');
+  const board = await fetch(`${BASE}/api/board`).then(response => response.json());
   const inbox = board.stats.status.inbox;
   const triage = board.stats.status.triage;
   const latestProject = [...board.projects].sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')))[0];
   const pipelineTarget = board.projects.find((project) => project.id === board.liveRuns?.[0]?.project) || latestProject;
-  const pipelineRunId = pipelineTarget.liveRunId || pipelineTarget.latestRunId;
-  const pipeline = await fetch(`${BASE}/api/runs/${pipelineTarget.id}/${pipelineRunId}/pipeline`).then((response) => response.json());
-  assert.deepEqual(pipeline.nodes.map((node) => node.id), [
-    'environment', 'orchestrator', 'visual', 'verify', 'redteam-lab', 'redteam-agent', 'judge', 'learner'
-  ]);
-  if (pipelineTarget.id === 'codex') {
-    assert.deepEqual(pipeline.nodes.map((node) => node.status), [
-      'blocked', 'completed', 'degraded', 'blocked', 'blocked', 'pending', 'pending', 'completed'
+  const pipelineRunId = pipelineTarget?.liveRunId || pipelineTarget?.latestRunId;
+  let pipeline;
+  if (!process.env.SKILL_CI_TEST_ONLY) {
+    assert.ok(pipelineTarget, '完整界面系统测试需要已登记的项目与审计批次；固定项目没有出现在看板中。');
+    assert.equal(pipelineTarget.id, fixture.project);
+    assert.equal(pipelineRunId, fixture.runId);
+    pipeline = await fetch(`${BASE}/api/runs/${pipelineTarget.id}/${pipelineRunId}/pipeline`).then((response) => response.json());
+    assert.deepEqual(pipeline.nodes.map((node) => node.id), [
+      'environment', 'orchestrator', 'visual', 'verify', 'redteam-lab', 'redteam-agent', 'judge', 'learner'
     ]);
-  }
+    assert.deepEqual(pipeline.nodes.map(node => node.status), [
+      'blocked', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending',
+    ]);
+    assert.deepEqual(pipeline.nodes[0].environment.limitations, ['固定数据未启动沙箱']);
+    assert.equal(pipeline.cycle.active, true);
+    const artifactBase = `${BASE}/api/runs/${fixture.project}/${fixture.runId}/nodes/orchestrator/artifacts`;
+    const artifacts = await fetch(artifactBase).then(response => response.json());
+    const report = artifacts.items.find(item => item.name === 'audit-report.md');
+    assert.ok(report);
+    const preview = await fetch(`${artifactBase}/${report.id}`).then(response => response.json());
+    assert.equal(preview.text, '# 界面测试报告\n\n固定展示记录。\n');
 
-  const browser = startBrowser();
+  }
+  const profile = path.join(root, 'browser');
+  const browser = startBrowser(profile);
   let cdp;
-  let agentLanes = 0;
   try {
-    await waitFor('http://127.0.0.1:19222/json/version');
-    cdp = await openPage();
+    cdp = await openPage(await browserEndpoint(profile, browser));
     // Keep this browser fixture in Chinese without changing the server's user setting.
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source: `
       window.__MYGOLDMINE_LANGUAGE__ = 'zh';
@@ -150,6 +202,23 @@ async function main() {
       `});
     }
     await cdp.send('Page.navigate', { url: BASE });
+    if (process.env.SKILL_CI_TEST_ONLY) {
+      for (let i = 0; i < 80; i += 1) {
+        if (await cdp.evaluate("Boolean(document.querySelector('[aria-describedby=\"nav-architecture-tooltip\"]'))")) break;
+        await sleep(250);
+      }
+      await cdp.evaluate("document.querySelector('[aria-describedby=\"nav-architecture-tooltip\"]').click()");
+      await sleep(150);
+      await cdp.evaluate("document.querySelectorAll('.arch-zone-card')[4].click()");
+      await sleep(150);
+      const text = await cdp.evaluate("document.querySelector('.arch-rsi-why').innerText");
+      assert.match(text, /仓库技能检查覆盖元数据、引用资源和脚本语法/);
+      assert.match(text, /运行时发布与读取核对版本正文、清单和候选内容/);
+      assert.match(text, /拉取请求和发布检查都拒绝缺失引用/);
+      assert.match(text, /不代表在线更新已通过真实用例/);
+      console.log('技能持续集成与运行时更新边界的架构页浏览器检查通过。');
+      return;
+    }
     // The live board can be large; wait for its rendered pipeline instead of
     // assuming that a fixed delay is enough for the network and React render.
     for (let i = 0; i < 80; i += 1) {
@@ -211,12 +280,13 @@ async function main() {
       await cdp.evaluate("document.querySelector('.member-back').click()");
       assert.equal(await cdp.evaluate("document.querySelectorAll('[aria-label=\"红队执行队员\"] .verify-task').length"), executionTasks.length);
     }
-    console.log('红队执行队员列表、个人轨迹入口和返回列表检查通过');
+    console.log('红队执行队员列表检查通过');
     await cdp.evaluate("document.querySelector('.agentic-trace-drawer button[aria-label=\"关闭轨迹\"]').click()");
     await cdp.evaluate("document.querySelector('.agentic-node[data-node-id=\"visual\"]').click()");
     await sleep(200);
     assert.match(await cdp.evaluate("document.querySelector('.agentic-trace-drawer').innerText"), /攻击场景设计 · 队员/);
     const sceneTasks = pipeline.nodes.find(node=>node.id==='visual').scenes?.tasks || [];
+    assert.deepEqual(sceneTasks.map(task => task.id), ['F-1']);
     assert.equal(await cdp.evaluate("document.querySelectorAll('[aria-label=\"攻击场景设计队员\"] .verify-task').length"),sceneTasks.length);
     assert.equal(await cdp.evaluate("document.querySelectorAll('.agentic-trace-drawer .ccui-frame').length"),0);
     if(sceneTasks.length) {
@@ -240,7 +310,7 @@ async function main() {
       if(!reviewTasks[0].traceId)assert.equal(await cdp.evaluate("document.querySelectorAll('.agentic-trace-drawer .ccui-frame').length"),0);
       await cdp.evaluate("document.querySelector('.member-back').click()");
     }
-    console.log('独立审核队员列表、个人会话入口和返回列表检查通过');
+    console.log('独立审核队员列表检查通过');
     await cdp.evaluate("document.querySelector('.agentic-trace-drawer button[aria-label=\"关闭轨迹\"]').click()");
     await cdp.evaluate("document.querySelector('.agentic-node[data-node-id=\"orchestrator\"]').click()");
     await sleep(200);
@@ -347,7 +417,7 @@ async function main() {
     await cdp.evaluate("document.querySelector('button[aria-label=\"关闭目录选择器\"]').click()");
     assert.equal(await cdp.evaluate("document.querySelectorAll('.directory-browser').length"), 0);
     await cdp.evaluate("document.querySelector('input[aria-label=\"本地目录路径\"]').focus()");
-    await cdp.send('Input.insertText', { text: `/tmp/mygoldmine-missing-import-${process.pid}` });
+    await cdp.send('Input.insertText', { text: path.join(root, 'missing-import') });
     await cdp.evaluate("document.querySelector('.project-import-dialog form').requestSubmit()");
     for (let index = 0; index < 30; index += 1) {
       if (await cdp.evaluate("document.querySelectorAll('.project-import-error').length")) break;
@@ -430,8 +500,8 @@ async function main() {
             assert.match(detailText, /假设追踪/);
             assert.match(detailText, /复审只在源码、调用方、视角、假设、技能版本或验证条件变化时创建新尝试/);
             assert.match(detailText, /原生检索和技能加载工具（Grep、Glob、Skill）/);
-            assert.match(detailText, /第 1 波固定启动 6 个 infra-analyst/);
-            assert.match(detailText, /第 2、3 波最多各启动 6 个 audit-skill-worker/);
+            assert.match(detailText, /第 1 波固定启动 6 个基础设施分析智能体（infra-analyst）/);
+            assert.match(detailText, /第 2、3 波最多各启动 6 个技能执行智能体（audit-skill-worker）/);
             assert.match(detailText, /最多执行 3 波、共 18 个分析任务/);
             assert.match(detailText, /不用任务数量推算召回率/);
             assert.match(detailText, /skill-runner 只作为兼容入口/);
@@ -472,7 +542,7 @@ async function main() {
             assert.match(detailText, /只能在攻击容器中执行命令/);
             assert.match(detailText, /不能读取宿主机文件、直接读取随机标记文件或操作 Docker/);
             assert.match(detailText, /执行器支持 HTTP、固定命令行和进程内库调用三种原语/);
-            assert.match(detailText, /结构化 blocked\.json/);
+            assert.match(detailText, /结构化受阻文件（blocked\.json）/);
           }
           await cdp.evaluate("document.querySelector('.arch-detail-back').click()");
           await sleep(100);
@@ -489,6 +559,8 @@ async function main() {
     assert.equal(await cdp.evaluate("document.querySelector('.arch-zone-hero h2').innerText"), 'RSI 学习流程');
     assert.match(await cdp.evaluate("document.querySelector('.arch-rsi-why').innerText"), /为什么能形成 RSI 学习流程/);
     const boundaryText = await cdp.evaluate("document.querySelector('.arch-rsi-boundary').innerText");
+    assert.match(await cdp.evaluate("document.querySelector('.arch-rsi-why').innerText"), /仓库技能检查覆盖元数据、引用资源和脚本语法/);
+    assert.match(await cdp.evaluate("document.querySelector('.arch-rsi-why').innerText"), /不代表在线更新已通过真实用例/);
     assert.match(boundaryText, /审计技能下一轮直接采用/);
     assert.match(boundaryText, /可用于动作训练的可信样本：0/);
     assert.match(boundaryText, /不证明因果/);
@@ -599,15 +671,20 @@ async function main() {
 
   } finally {
     cdp?.close();
-    browser.kill('SIGKILL');
+    await stop(browser);
   }
-  console.log(JSON.stringify({ ok: true, inbox, triage, agentLanes, rawStageShows: 'inbox only' }, null, 2));
+  assert.equal(inbox, 1);
+  assert.equal(triage, 0);
+  console.log('完整界面系统测试通过。');
 }
 
+const root = await mkdtemp(path.join(await realpath(tmpdir()), 'mygoldmine-system-'));
 let server;
 try {
-  server = startServer();
-  await main();
+  const fixture = await prepareSystemFixture(root);
+  server = startServer(root, fixture.ui);
+  await main(root, fixture);
 } finally {
-  server?.kill('SIGKILL');
+  await stop(server);
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

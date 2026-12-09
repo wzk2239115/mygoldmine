@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {nodeAttempts} from './node-retries.mjs';
 
 const specs={
@@ -46,10 +48,20 @@ export function listNodeArtifacts(run,node) {
 export function nodeArtifact(run,node,id) {
  return listNodeArtifacts(run,node).find(item=>item.id===id) || null;
 }
+function descriptorPath(fd) {
+ if(process.platform==='linux')return fs.realpathSync('/proc/self/fd/'+fd);
+ if(process.platform==='darwin'){
+  const helper=fileURLToPath(new URL('../../scripts/platform/fd_path.py',import.meta.url));
+  const result=spawnSync('python3',[helper],{stdio:['ignore','pipe','pipe',fd],timeout:5000,maxBuffer:8192});
+  if(result.error || result.status!==0 || !result.stdout?.length)throw Error('无法核对已打开文件的真实路径');
+  return result.stdout.toString('utf8');
+ }
+ throw Error('当前系统尚不支持安全读取产物');
+}
 export function openArtifact(item) {
  const fd=fs.openSync(item.file,fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
  try {
-  const actual=fs.realpathSync('/proc/self/fd/'+fd);
+  const actual=descriptorPath(fd);
   if(!actual.startsWith(item.root+path.sep) || !fs.fstatSync(fd).isFile())throw Error('产物路径已改变，请刷新后重试');
   return fd;
  }catch(error){fs.closeSync(fd);throw error;}

@@ -103,7 +103,7 @@ next: 可交给 verify-agent
 
 首次确定系统依赖前，从基础镜像读取 /etc/os-release、dpkg --print-architecture 和现有工具版本。软件包名称必须能在该发行版的软件源元数据中找到候选版本；不要凭记忆选择固定 JDK 版本，也不要把 amd64 路径写进 arm64 镜像。JAVA_HOME 从实际安装结果定位。只有需要编译的验收才安装 JDK；仅源码检查不要求启动整个服务。若软件包无候选版本或源不可达，先记录这一前置失败，不开始重复完整构建。相同基础镜像、依赖和下载源在一个预算内失败后，不再原样重试；已有下载缓存和总构建时限继续生效。
 
-可调用只读预检命令：python3 "$MYGOLDMINE_HOME/scripts/env/preflight_toolchain.py" --image "$ENV_BUILD_BASE_IMAGE" --packages <实际需要的软件包>。该命令断网读取已有软件源索引；索引缺失时状态是 unknown，必须明确补齐元数据后再选择具体版本，不能将未知当成可安装。
+可调用只读预检命令：python3 "$MYGOLDMINE_HOME/scripts/env/preflight_toolchain.py" --image "$ENV_BUILD_BASE_IMAGE" --packages <实际需要的软件包>。该命令断网读取已有软件源索引；索引缺失时状态记为未知（`unknown`），必须明确补齐元数据后再选择具体版本，不能将未知当成可安装。
 
 
 ## 阶段工具交付

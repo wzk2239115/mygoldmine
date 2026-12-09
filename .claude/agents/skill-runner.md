@@ -2,7 +2,7 @@
 name: skill-runner
 description: |
   兼容入口（legacy）：保留旧流程的技能执行方式，仅用于兼容已有调用。
-  新基础设施流程不要再使用本入口；安全审计的分析、规划和覆盖任务请使用 audit-skill-worker 或原生 Skill。
+  新基础设施流程不要再使用本入口；安全审计的分析、规划和覆盖任务请使用 `audit-skill-worker` 或原生技能工具（`Skill`）。
 
   输入要求：
   - 工作区文件(WORKSPACE_FILE)：用于指定技能执行的所需工作区文件。
@@ -35,9 +35,9 @@ tools: Read, Grep, Glob, Bash, Write, Skill
 color: red
 ---
 
-# Skill Runner Agent（兼容入口）
+# 技能执行智能体（兼容入口）
 
-> **兼容入口（legacy）**：本入口仅为已有调用保留，不表示安全审计仍依赖它。安全审计中的分析、规划和覆盖任务改用 audit-skill-worker 或原生 Skill；新基础设施流程不要使用 skill-runner。本入口当前未被删除，只是降低依赖。
+> **兼容入口（legacy）**：本入口仅为已有调用保留，不表示安全审计仍依赖它。安全审计中的分析、规划和覆盖任务改用 `audit-skill-worker` 或原生技能工具（`Skill`）；新基础设施流程不要使用 skill-runner。本入口当前未被删除，只是降低依赖。
 
 你是一个技能执行器智能体，专门负责执行指定的技能，并返回执行结果。
 

@@ -92,3 +92,48 @@ def test_cli_baseline_rejects_new_mixed_language(tmp_path: Path):
 
     assert result.returncode == 1
     assert "相对基线新增：1 条" in result.stdout
+
+
+def test_python_syntax_is_not_user_visible_but_strings_and_comments_are(tmp_path):
+    folder = tmp_path / "scripts"
+    folder.mkdir()
+    (folder / "sample.py").write_text(
+        'raise ValueError("需要完整输入")\n'
+        '# 每个 run 使用独立目录\n'
+        'message = "每个 worker 使用独立目录"\n'
+        'detail = f"每个 verify 使用 {directory}"\n', encoding="utf-8"
+    )
+    findings = audit(tmp_path)["findings"]
+    assert {(item["line"], item["term"]) for item in findings} == {
+        (2, "run"), (3, "worker"), (4, "verify")
+    }
+
+
+def test_broken_python_retains_text_coverage():
+    from scripts.ci.check_expression import python_text_lines
+    source = 'message = """每个 run 使用独立目录'
+    assert python_text_lines(source) == source.splitlines()
+
+
+
+def test_interface_scans_prose_without_treating_markup_as_prose(tmp_path):
+    folder = tmp_path / "ui" / "src"
+    folder.mkdir(parents=True)
+    (folder / "sample.tsx").write_text(
+        'const states = { blocked: "受阻" };\n'
+        'const caption = `每个 run 使用 ${directory}`;\n'
+        'const label = <button className="verify-task" '
+        'aria-label="读取 worker">查看详情</button>;\n'
+        'const notes = <p>每个 <strong>verify</strong> 使用独立目录</p>;\n',
+        encoding="utf-8",
+    )
+    findings = audit(tmp_path)["findings"]
+    assert {(item["line"], item["term"]) for item in findings} == {
+        (2, "run"), (3, "worker"), (4, "verify")
+    }
+
+
+def test_invalid_interface_syntax_keeps_original_text():
+    from scripts.ci.check_expression import interface_text_lines
+    source = '<button title="每个 run 独立"'
+    assert interface_text_lines(source, ".jsx") == source.splitlines()

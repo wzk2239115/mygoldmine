@@ -19,7 +19,7 @@ description: 分析 README、白皮书、审计报告，提取设计意图和风
   - 详见: [Solidity_ReadmeAnalysis.md](Solidity_ReadmeAnalysis.md)
 
 - **白皮书分析**: 解析威胁模型、信任假设、安全边界
-  - 详见: [Solidity_WhitepaperAnalysis.md](Solidity_WhitepaperAnalysis.md)
+  - 资料状态：此主题尚无独立参考文档
 
 - **审计报告分析**: 识别已知设计决策、已修复漏洞、审计方认可的权衡
   - 详见: [Solidity_AuditReportAnalysis.md](Solidity_AuditReportAnalysis.md)

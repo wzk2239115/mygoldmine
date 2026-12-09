@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {learningSummary} from '../server/learning-summary.mjs';
 function fixture(t){
- const repo=fs.mkdtempSync(path.join(os.tmpdir(),'learning-summary-'));
+ const repo=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'learning-summary-')));
  t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
  const runDir=path.join(repo,'runs/demo/one');fs.mkdirSync(path.join(runDir,'rsi'),{recursive:true});
  return {repo,run:{runDir,project:'demo',runId:'one'}};

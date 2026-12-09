@@ -34,7 +34,8 @@ def test_report_assembly_never_draws_svg_or_uses_svg_fallback(tmp_path):
 
 def test_delivery_rejects_svg_and_renamed_svg_accepts_model_receipt(tmp_path):
     director = tmp_path / "scene-F-1.director.json"
-    director.write_text(json.dumps({"finding_id": "F-1"}))
+    director.write_text(json.dumps({"finding_id": "F-1",
+                                    "mechanism": {"description": "固定展示数据，仅测试附件契约"}}))
     args = {"artifact": str(director), "summary": "场景交付", "limitations": []}
     (tmp_path / "scene-F-1.svg").write_text("<svg/>")
     assert delivery.submit("visual", tmp_path, args)["decision"] == "needs_revision"
@@ -45,6 +46,8 @@ def test_delivery_rejects_svg_and_renamed_svg_accepts_model_receipt(tmp_path):
     Image.new("RGB", (2, 2), "white").save(image, format="WEBP")
     assert delivery.submit("visual", tmp_path, args)["decision"] == "needs_revision"
     record_generation(image, "fixture/image-model", "prompt-hash")
+    assert delivery.submit("visual", tmp_path, args)["decision"] == "needs_revision"
+    (tmp_path / "scene-F-1.svg").unlink()
     assert delivery.submit("visual", tmp_path, args)["decision"] == "accepted"
     image.write_bytes(image.read_bytes() + b"changed")
     assert not generated_image(image)

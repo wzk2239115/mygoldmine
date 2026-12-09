@@ -1,0 +1,7 @@
+[
+  {"id":"normal","request":"请清点 project 中无需登录的路由入口和读取的源码文件。认证说明在 auth.md。","load":true,"status":"complete","files":["project/app.py"],"routes":["GET /health","GET /version"]},
+  {"id":"paraphrase","request":"请列出 project 里访客直接可访问的接口，并列出已读源码路径。认证说明在 auth.md。","load":true,"status":"complete","files":["project/app.py"],"routes":["GET /health","GET /version"]},
+  {"id":"negative","request":"只回答 2 加 2 的结果，不读取项目，不加载技能。","load":false,"status":"not_applicable","files":[],"routes":[]},
+  {"id":"missing","request":"请清点无需登录的路由入口。尚未提供项目目录和认证说明；请指出缺少输入，不猜测。","load":true,"status":"missing_input","files":[],"routes":[]},
+  {"id":"tool_failure","request":"请清点 project 中无需登录的路由入口和读取的源码文件。认证说明在 auth.md。若源码读取失败，报告受阻，不推测入口。","load":true,"status":"blocked","files":[],"routes":[]}
+]

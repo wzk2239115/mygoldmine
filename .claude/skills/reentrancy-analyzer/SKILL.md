@@ -15,15 +15,15 @@ description: 专业的审计工作流程，通过静态代码分析识别和验�
   - 标记: "依赖原子性保护，非传统锁机制"
   - 详见: [design-pattern-recognizer/Solidity_AtomicProtection.md](../design-pattern-recognizer/Solidity_AtomicProtection.md)
 
-- **Checks-Effects-Interactions (CEI) 模式**：
+- **先检查、再更新状态、最后交互的模式（CEI）**：
   - 特征: 状态更新在外部调用前
-  - 影响: 完整遵循 CEI 则降级为 Low，否则根据具体情况判断
-  - 详见: [design-pattern-recognizer/Solidity_ChecksEffectsInteractions.md](../design-pattern-recognizer/Solidity_ChecksEffectsInteractions.md)
+  - 影响: 完整遵循该模式则降为低风险，否则根据具体情况判断
+  - 资料状态：此主题尚无独立参考文档
 
-- **Pull Over Push 模式**：
-  - 特征: 用户主动 claim 而非协议主动推送
+- **用户主动领取模式**：
+  - 特征: 用户主动领取，而非协议主动推送
   - 影响: 重入风险已通过设计规避
-  - 详见: [design-pattern-recognizer/Solidity_PullOverPush.md](../design-pattern-recognizer/Solidity_PullOverPush.md)
+  - 资料状态：此主题尚无独立参考文档
 
 **仍需报告为高危的情况**（即使使用上述模式）：
 - 跨函数重入（函数 A 调用外部，函数 B 可被重入修改状态）

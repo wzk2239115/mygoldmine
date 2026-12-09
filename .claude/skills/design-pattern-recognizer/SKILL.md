@@ -27,12 +27,12 @@ description: 识别协议设计模式，区分有意设计与安全漏洞，避�
   - 详见: [Solidity_PermissionlessDesign.md](Solidity_PermissionlessDesign.md)
   - 影响: oracle-manipulation-analyzer 应将用户可选场景标记为 Info
 
-- **Checks-Effects-Interactions 模式**: 状态更新在外部调用前
-  - 详见: [Solidity_ChecksEffectsInteractions.md](Solidity_ChecksEffectsInteractions.md)
+- **先检查、再更新状态、最后交互的模式（CEI）**: 状态更新在外部调用前
+  - 资料状态：此主题尚无独立参考文档
   - 影响: 重入检测应验证是否完整遵循 CEI
 
-- **Pull Over Push 模式**: 使用 claimable 而非主动推送
-  - 详见: [Solidity_PullOverPush.md](Solidity_PullOverPush.md)
+- **用户主动领取模式**：记录可领取余额，由用户主动领取
+  - 资料状态：此主题尚无独立参考文档
   - 影响: 重入风险已通过设计规避
 
 **分析流程**

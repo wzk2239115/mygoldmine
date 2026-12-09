@@ -56,7 +56,8 @@ def test_visual_provenance_is_frozen_with_bitmap(tmp_path):
     sys.path.insert(0, str(scripts))
     from image_provenance import record_generation
     file = tmp_path / "scene-F-1.director.json"
-    file.write_text('{"finding_id":"F-1"}')
+    file.write_text(json.dumps({"finding_id": "F-1",
+                                "mechanism": {"description": "固定展示数据，仅测试附件契约"}}))
     image = tmp_path / "scene-F-1.png"
     Image.new("RGB", (16, 16)).save(image)
     record_generation(image, "test-model", "prompt-hash")

@@ -6,7 +6,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {partialJudgeDelivery} from '../server/partial-judge-delivery.mjs';
 function fixture(t){
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'partial-judge-'));
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'partial-judge-')));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const write=(file,data)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify(data));};
  const candidates=Array.from({length:6},(_,i)=>({id:'F-'+i,run_dir:path.join(root,'judge/runs/F-'+i)}));

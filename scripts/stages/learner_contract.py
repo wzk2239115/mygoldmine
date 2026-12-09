@@ -18,7 +18,7 @@ def validate_learning_result(file, root, project=None):
     if project and project != "unknown" and data["project"] != project:
         raise ValueError("学习产物项目编号与本次任务不一致")
     if data.get("status") not in {"completed", "no_changes", "blocked"}:
-        raise ValueError("学习产物结论必须为 completed、no_changes 或 blocked")
+        raise ValueError("学习产物结论必须为已完成、无变化或受阻")
     limitations = data.get("limitations")
     if not isinstance(limitations, list) or any(not isinstance(v, str) for v in limitations):
         raise ValueError("学习产物 limitations 必须为字符串数组")

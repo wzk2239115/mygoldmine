@@ -144,3 +144,32 @@ def test_retry_learning_publishes_current_requests_before_return(tmp_path, monke
     assert result["evaluation"]["status"] == "updated_for_next_round"
     assert result["evaluation"]["published"]
     assert "优先追踪尚未覆盖的入口" in bank.render("orchestrator", "demo")["text"]
+
+
+@pytest.mark.parametrize('damage', ['missing_body', 'changed_body', 'missing_manifest', 'changed_manifest', 'symlink'])
+def test_runtime_loading_rejects_damaged_version_resources(tmp_path, damage):
+    from audit_skill_updates import read_named_audit_skill
+    from skill_bank import audit_skill_summary
+
+    bank, root = setup(tmp_path)
+    identifier = propose(root, 'project', 'inventory', '只读取源码并列出真实入口')
+    deliver(root, [identifier])
+    published = apply_updates(bank, root, 'demo')['published'][0]
+    args = {'scope': 'project', 'skill_name': 'inventory'}
+    assert read_named_audit_skill(bank, 'demo', args)['content'] == '只读取源码并列出真实入口'
+    version = bank.root / 'versions' / published
+    if damage == 'missing_body':
+        (version / 'SKILL.md').unlink()
+    elif damage == 'changed_body':
+        (version / 'SKILL.md').write_text('被替换的正文')
+    elif damage == 'missing_manifest':
+        (version / 'manifest.json').unlink()
+    elif damage == 'changed_manifest':
+        (version / 'manifest.json').write_text('{}')
+    else:
+        (version / 'SKILL.md').unlink()
+        (version / 'SKILL.md').symlink_to(root / 'trace.txt')
+    with pytest.raises(ValueError):
+        read_named_audit_skill(bank, 'demo', args)
+    with pytest.raises(ValueError):
+        audit_skill_summary(bank, 'demo', bank.render('orchestrator', 'demo')['versions'])

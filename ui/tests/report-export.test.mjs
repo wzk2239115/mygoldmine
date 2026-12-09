@@ -6,7 +6,7 @@ function unzip(bytes){
  assert.equal(r.status,0,r.stderr.toString());return Object.fromEntries(Object.entries(JSON.parse(r.stdout)).map(([name,data])=>[name,Buffer.from(data,'base64')]));
 }
 function fixture(t,md){
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'report-package-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'report-package-')));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const file=path.join(root,'model-report.md');fs.writeFileSync(file,md);return {root,file,name:'model-report.md'};
 }
 test('ZIP 可解压且校验通过，支持中文文件名',()=>{

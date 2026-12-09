@@ -67,6 +67,19 @@ class SkillBank:
         if not value or value['id']!=cid:raise ValueError('候选不存在')
         if candidate_digest(value)!=cid:raise ValueError('候选内容摘要不匹配')
         return value
+    def validate_version(self, cid):
+        candidate = self.candidate(cid)
+        directory = self.root / 'versions' / cid
+        source = directory / 'SKILL.md'
+        manifest = directory / 'manifest.json'
+        if directory.is_symlink() or source.is_symlink() or manifest.is_symlink():
+            raise ValueError('技能版本资源不能是符号链接')
+        if not source.is_file() or not manifest.is_file():
+            raise ValueError('技能版本缺少正文或清单')
+        if source.read_text() != candidate['content'] + '\n' or read(manifest) != candidate:
+            raise ValueError('技能版本资源与候选内容不一致')
+        return candidate
+
     def propose(self,stage,project,scope,content,evidence,conditions=None,provenance=None):
         key=self.key(stage,scope,project);identifier(project)
         if not isinstance(content,str) or not content.strip() or len(content)>12000:raise ValueError('技能规则必须是非空文本，最多 12000 字符')
@@ -350,6 +363,10 @@ def audit_skill_summary(bank, project, versions):
         legacy = bank.root / "candidates" / f'{item["id"]}.md'
         active_version = bank.active().get(item["key"]) == item["id"]
         source = version if version.is_file() else legacy
+        if version.is_file() or active_version:
+            bank.validate_version(item["id"])
+        elif source.is_file() and source.read_text() != content + "\n":
+            raise ValueError("历史技能原文与候选内容不一致")
         if active_version and not version.is_file():
             raise ValueError(f'生效技能缺少版本原文：{item["id"]}')
         if not source.is_file():

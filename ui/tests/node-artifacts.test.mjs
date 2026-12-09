@@ -47,3 +47,14 @@ test('报告相对资源始终绑定所属批次，拒绝越界和链接',t=>{
  fs.symlinkSync(path.join(root,'secret.json'),path.join(dir,'link.json'));
  assert.equal(artifactAsset(item,'link.json'),null);
 });
+
+ test('列出产物后父目录被换为外部链接仍拒绝读取',t=>{
+ const {root,run}=fixture(t);
+ const dir=path.join(run.runDir,'task-artifacts');fs.mkdirSync(dir);
+ fs.writeFileSync(path.join(dir,'report.md'),'allowed');
+ const item=listNodeArtifacts(run,'orchestrator')[0];
+ const outside=path.join(root,'outside');fs.mkdirSync(outside);
+ fs.writeFileSync(path.join(outside,'report.md'),'secret');
+ fs.rmSync(dir,{recursive:true});fs.symlinkSync(outside,dir);
+ assert.throws(()=>artifactText(item),/产物路径已改变/);
+ });

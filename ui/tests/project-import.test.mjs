@@ -13,7 +13,7 @@ import {
 } from '../server/project-import.mjs';
 
 async function fixture() {
-  const repoRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'mygoldmine-import-'));
+  const repoRoot = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'mygoldmine-import-')));
   const source = path.join(repoRoot, 'local-source');
   await fsp.mkdir(source);
   await fsp.mkdir(path.join(repoRoot, 'ui', 'data'), { recursive: true });

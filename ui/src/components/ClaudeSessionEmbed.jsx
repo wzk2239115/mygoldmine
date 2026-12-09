@@ -135,7 +135,7 @@ export default function ClaudeSessionEmbed({ project, runId, node = 'orchestrato
   const importedLabel = session?.importedAt ? formatDateTime(session.importedAt) : '';
 
   return (
-    <section className={cx('ccui-embed', tall && 'ccui-embed-tall', !chrome && 'is-bare')} aria-label={label || 'Claude Code UI 会话'}>
+    <section className={cx('ccui-embed', tall && 'ccui-embed-tall', !chrome && 'is-bare')} aria-label={label || '智能体会话记录'}>
       {chrome ? <div className="ccui-toolbar">
         <span className="ccui-title">
           {showFrame

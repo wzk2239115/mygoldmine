@@ -82,7 +82,7 @@ validate_tasks_json() {
     if [ ! -f "$schema_file" ]; then
         echo "警告: Schema 文件不存在: $schema_file，跳过校验" >&2
         return 0
-    }
+    fi
     
     if command -v python3 &> /dev/null; then
         if [ -f "$validator_script" ]; then

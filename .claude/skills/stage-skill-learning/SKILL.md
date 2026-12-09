@@ -42,7 +42,7 @@ description: 复盘第二阶段轨迹与读取覆盖，鼓励优化通用审计�
 ## 最终交付与真实反馈
 
 使用 mcp__stage_delivery__submit_learning，直接提交 status、conclusions、proposal_ids、summary、limitations，由工具生成 rsi/learning-result.json。
-status 为 completed、no_changes 或 blocked；conclusions 中每项包含 stage、category、reason、next_action、evidence。类别为 method_gap、project_knowledge、framework_bug、insufficient_evidence、no_change。
+状态（`status`）为 `completed`、`no_changes` 或 `blocked`。结论列表（`conclusions`）中每项包含 `stage`、`category`、`reason`、`next_action` 和 `evidence`。类别为 `method_gap`、`project_knowledge`、`framework_bug`、`insufficient_evidence` 或 `no_change`。
 工具拒绝时按具体错误修正参数重交，不限制次数，遵守原执行时限；收到 accepted 后不再修改正式文件。框架随后生成 audit-skill-updates.json，记录哪些请求进入了哪个版本。
 
 覆盖增长作为继续探索的积极信号；读取不等于理解或执行覆盖，不保证漏洞产出。新增风险加权覆盖和新验证报告用于运行后观测，不宣称技能单独造成收益，也不据此抬高已有漏洞结论。没有数据时如实缺失。框架故障另行记录，不用更多提示词假装修复；隔离、工具权限和证据标准保持原有要求。

@@ -14,7 +14,7 @@ from skill_bank import SkillBank, infer_project, instruction as skill_instructio
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGES = ('environment', 'orchestrator', 'visual', 'verify', 'redteam-lab', 'redteam-agent', 'judge', 'learner')
-INSTRUCTION = '本节点优先使用专用工具直接提交结构化参数，由工具生成文件；environment→submit_environment，orchestrator→submit_audit_report，visual→submit_attack_design，verify→submit_verification，redteam-lab→submit_attack_lab，redteam-agent→submit_execution_result，judge→submit_review，learner→submit_learning。项目和任务身份由框架绑定，不能自填替代。旧文件提交工具 mcp__stage_delivery__submit_stage_result 仅保留兼容。专用工具直接接收业务字段和附件引用；仅旧兼容接口使用 artifact 与 artifacts 文件路径；收到 needs_revision 时按具体错误修正后再次提交。节点结束前必须取得 accepted 回执，否则工作流不会交给下一节点。accepted 只表示文件与契约检查通过，不代表漏洞已验证。无法满足契约时提交结构化受阻结果并说明限制；不要伪造证据或为获得 accepted 降低原有业务验收标准。'
+INSTRUCTION = '本节点优先使用专用工具直接提交结构化参数，由工具生成文件；environment→submit_environment，orchestrator→submit_audit_report，visual→submit_attack_design，verify→submit_verification，redteam-lab→submit_attack_lab，redteam-agent→submit_execution_result，judge→submit_review，learner→submit_learning。项目和任务身份由框架绑定，不能自填替代。旧文件提交工具 mcp__stage_delivery__submit_stage_result 仅保留兼容。专用工具直接接收业务字段和附件引用；只有旧兼容接口使用主文件路径（artifact）和附件路径（artifacts）；收到要求修改（needs_revision）的回执时按具体错误修正后再次提交。节点结束前必须取得接受回执（accepted），否则工作流不会交给下一节点。接受回执只表示文件与契约检查通过，不代表漏洞已验证。无法满足契约时提交结构化受阻结果并说明限制；不要伪造证据或为获得 accepted 降低原有业务验收标准。'
 SCHEMA = {'type':'object','properties':{'artifact':{'type':'string','description':'主交付文件的绝对路径'},'artifacts':{'type':'array','items':{'type':'string'},'description':'与主交付相关、需要随节点交接的附件绝对路径'},'summary':{'type':'string'},'limitations':{'type':'array','items':{'type':'string'}}},'required':['artifact','summary','limitations'],'additionalProperties':False}
 SKILLOPT_SCHEMA = {'type':'object','properties':{'target_stage':{'type':'string','enum':list(STAGES)},'scope':{'type':'string','enum':['general','project']},'problem':{'type':'string'},'suggestions':{'type':'array','minItems':1,'maxItems':4,'items':{'type':'object','properties':{'type':{'type':'string','enum':['add','replace','delete']},'title':{'type':'string'},'instruction':{'type':'string'}},'required':['instruction'],'additionalProperties':False}},'evidence':{'type':'array','minItems':1,'maxItems':5,'items':{'type':'string'}},'source_stages':{'type':'array','items':{'type':'string','enum':list(STAGES)}},'expected_improvement':{'type':'string'},'possible_regression':{'type':'string'},'conditions':{'type':'object','properties':{key:{'type':'string'} for key in ('machine','python','commit')},'additionalProperties':False}},'required':['target_stage','scope','problem','suggestions','evidence','expected_improvement','possible_regression'],'additionalProperties':False}
 
@@ -218,7 +218,7 @@ def submit(stage, root, arguments, task=None):
         data=artifact.read_bytes();digest=hashlib.sha256(data).hexdigest()
         requested=arguments.get('artifacts',[])
         if not isinstance(requested,list) or any(not isinstance(name,str) for name in requested) or len(requested)>100:
-            raise ValueError('artifacts 必须是最多 100 个绝对路径组成的数组')
+            raise ValueError('附件列表（artifacts）必须是由最多 100 个绝对路径组成的数组')
         package={str(artifact):data}
         for name in requested:
             raw=Path(name)
@@ -250,7 +250,7 @@ def submit(stage, root, arguments, task=None):
             expected_hash=task.get('finding_sha256')
             expected_source=task.get('source_binding')
             if not all((expected_id, expected_hash, expected_source)):
-                raise ValueError('缺少启动器提供的候选与源码绑定，请检查 lab-task.json')
+                raise ValueError('缺少启动器提供的候选与源码绑定，请检查任务文件（lab-task.json）')
             if d.get('status')=='blocked':
                 validate_blocked(d, expected_finding_id=expected_id, expected_finding_sha256=expected_hash, expected_source=expected_source)
             else:
@@ -305,7 +305,7 @@ def submit(stage, root, arguments, task=None):
                         name,content=package_file(root,file);package[name]=content
                 status=d.get('verdict') or d.get('verification',{}).get('status') or d.get('status')
                 validate_identity(d, task, require_project=bool(task.get('project')))
-                if status not in ('confirmed','rejected','blocked','inconclusive'): raise ValueError('验证结论只允许 confirmed、rejected、blocked、inconclusive')
+                if status not in ('confirmed','rejected','blocked','inconclusive'): raise ValueError('验证结论只允许确认（confirmed）、排除（rejected）、受阻（blocked）和不确定（inconclusive）')
                 if not status or not (d.get('finding_id') or d.get('id')): raise ValueError('验证报告缺少明确结论或候选问题编号')
                 if status in ('blocked','inconclusive') and not arguments['limitations']: raise ValueError('受阻或不确定结论必须声明限制')
             elif stage=='redteam-agent':

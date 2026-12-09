@@ -140,7 +140,8 @@ def deliver_recovery_report(run):
     data = read_json(report)
     if not valid_report(run):
         raise ValueError("恢复报告未通过完整性检查")
-    if not isinstance(data.get("coverage"), dict) or data["coverage"].get("analysis_mode") != "assembly-only":
+    if (not isinstance(data.get("coverage"), dict)
+            or data["coverage"].get("analysis_mode") != "assembly-only"):
         raise ValueError("恢复报告必须标记 coverage.analysis_mode=assembly-only")
     checkpoint = read_json(run / "checkpoint.json")
     execution = data.get("execution")
@@ -156,7 +157,9 @@ def deliver_recovery_report(run):
         if latest.get("artifact") != str(report) or latest.get("sha256") != digest(report):
             raise ValueError("已验收恢复报告的内容已改变，不能自动重新验收")
         delivery = accepted_submissions("orchestrator", run)
-        current = next((item for item in delivery["deliveries"] if item["artifact"] == str(report)), None)
+        current = next(
+            (item for item in delivery["deliveries"] if item["artifact"] == str(report)), None
+        )
         if current is None:
             raise ValueError("已有回执不属于本次恢复报告")
         if required.issubset({item["path"] for item in current["files"]}):
@@ -178,7 +181,9 @@ def deliver_recovery_report(run):
     if receipt.get("decision") != "accepted" or receipt.get("success") is not True:
         raise ValueError("恢复报告正式交付被拒绝：" + str(receipt.get("errors", [])))
     delivery = accepted_submissions("orchestrator", run)
-    current = next((item for item in delivery["deliveries"] if item["artifact"] == str(report)), None)
+    current = next(
+        (item for item in delivery["deliveries"] if item["artifact"] == str(report)), None
+    )
     if current is None or not required.issubset({item["path"] for item in current["files"]}):
         raise ValueError("恢复交付回执未包含全部真实附件")
     return delivery
@@ -396,9 +401,14 @@ def watch_process(
                 if tick:
                     tick()
                 return 124, "wall_timeout"
-            idle_limit = setup_idle if phase == "setup" else tool_idle if phase == "tool_running" else idle
+            idle_limit = (
+                setup_idle if phase == "setup" else tool_idle if phase == "tool_running" else idle
+            )
             if quiet >= idle_limit:
-                reason = "setup_timeout" if phase == "setup" else "tool_idle_timeout" if phase == "tool_running" else "model_idle_timeout"
+                reason = (
+                    "setup_timeout" if phase == "setup"
+                    else "tool_idle_timeout" if phase == "tool_running" else "model_idle_timeout"
+                )
                 stop()
                 if tick:
                     tick()
@@ -847,7 +857,9 @@ class Recovery:
                 if not isinstance(limitations, list):
                     limitations = [str(limitations)] if limitations else []
                 missing = "未完成的信任边界：" + ", ".join(failed)
-                final["limitations"] = limitations if missing in limitations else limitations + [missing]
+                final["limitations"] = (
+                    limitations if missing in limitations else limitations + [missing]
+                )
             atomic_json(final_path, final)
             assembler["sha256"] = digest(final_path)
         good_report = valid_report(self.run)
@@ -948,7 +960,9 @@ def main():
         return 0
     if not args.target or not args.recover_from:
         parser.error("--target 和 --recover-from 是运行恢复的必需参数")
-    if min(args.idle_timeout, args.tool_idle_timeout, args.task_timeout, args.budget, args.max_attempts) <= 0:
+    if min(
+        args.idle_timeout, args.tool_idle_timeout, args.task_timeout, args.budget, args.max_attempts
+    ) <= 0:
         parser.error("budgets and attempt count must be positive")
     run = Path(args.run_dir)
     run.mkdir(parents=True, exist_ok=True)

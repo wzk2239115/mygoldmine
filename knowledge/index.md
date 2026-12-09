@@ -28,7 +28,7 @@
 - [误报模式](false-positives/README.md)
 - `cases/<project>/` — 每次审计的 confirmed/rejected 记录（由 knowledge-scribe 追加）
   - [agentscope-runtime/2026-10-27-infra-control-plane](cases/agentscope-runtime/2026-10-27-infra-control-plane.md) — manager fail-open / env_service 无鉴权 / AgentApp shutdown / 默认 token / CORS
-  - [deepseek-harness/2026-11-02-static-audit](cases/deepseek-harness/2026-11-02-static-audit.md) — 11 findings（GIT_CONFIG_PARAMETERS / 读路径无围栏 / MCP 无标注无界 / auto-review fail-open）+ 5 hypotheses + 21 rejected（全 unverified）
+  - [deepseek-harness/2026-11-02-static-audit](cases/deepseek-harness/2026-11-02-static-audit.md) — 11 条候选问题（GIT_CONFIG_PARAMETERS / 读路径无围栏 / MCP 无标注无界 / 自动审核失效时放行（`auto-review`））+ 5 条待核实假设 + 21 条已排除（均未验证）
 
 ## 使用顺序
 

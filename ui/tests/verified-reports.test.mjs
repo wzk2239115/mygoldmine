@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {createHash} from 'node:crypto';
 import {verifiedReports,reportReadyAt,newestReports} from '../server/verified-reports.mjs';
 function fixture(t){
- const repo=fs.mkdtempSync(path.join(os.tmpdir(),'verified-reports-'));t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+ const repo=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'verified-reports-')));t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
  const runDir=path.join(repo,'runs/demo/one');const folder=path.join(runDir,'visual-rendered');fs.mkdirSync(folder,{recursive:true});
  const file=path.join(folder,'scene-DEMO-1.webp');const bytes=Buffer.from('RIFF0000WEBPfixture');fs.writeFileSync(file,bytes);
  const proof={source:'text-to-image',model:'image-model',prompt_hash:'prompt',sha256:createHash('sha256').update(bytes).digest('hex')};

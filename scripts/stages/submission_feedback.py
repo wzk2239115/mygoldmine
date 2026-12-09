@@ -123,6 +123,6 @@ def submission_feedback(stage, root, artifact, errors, *, tool_name=None, input_
             "artifact_example": examples.get(stage, {}),
             "contract_reference": contract,
             "mode_specific_requirements": "场景示例仅列通用字段；必须按所选模式的契约补齐网络、输入、入口和负向控制。此说明不写入正式产物。" if stage == "redteam-lab" else None,
-            "example_notice": "仅为格式参考，含占位符；必须填写真实数据并保留本次完整结果和必需附件。受阻示例不是建议改变结论，不能将 confirmed、已构建或通过审核降级以规避检查。",
+            "example_notice": "仅为格式参考，含占位符；必须填写真实数据并保留本次完整结果和必需附件。受阻示例不是建议改变结论，不能将确认（confirmed）、已构建或通过审核的结果降级以规避检查。",
         },
     }

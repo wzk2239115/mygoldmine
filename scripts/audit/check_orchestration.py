@@ -56,9 +56,19 @@ ORCHESTRATOR_RULES = (
         "说明里应写明每波最多 6 个分析任务。",
     ),
     (
-        "orchestrator.wait_all",
-        r"(?:等|等待)[^。\n]{0,40}(?:全部|本波|该波)[^。\n]{0,20}返回",
-        "说明里应要求每波全部返回后再合并和生成下一波。",
+        "orchestrator.bounded_collection",
+        r"阶段剩余时间内收集已完成结果",
+        "说明里应要求在剩余时间内收集已完成结果。",
+    ),
+    (
+        "orchestrator.actual_results_only",
+        r"只合并实际完成的产物",
+        "说明里应要求只合并实际完成的产物。",
+    ),
+    (
+        "orchestrator.no_infinite_wait",
+        r"不得把未返回结果写成完成，也不得无限等待",
+        "说明里应禁止把未返回结果写成完成或无限等待。",
     ),
     (
         "orchestrator.skill_loading",

@@ -38,15 +38,15 @@
 
 ### 2026-11-02 静态审计确认的误报模式（commit `22ddee37`）
 
-来源：`/home/wzk/mygoldmine/runs/deepseek-harness/20261102T170623Z/`（21 条 rejected）。
+来源：`/home/wzk/mygoldmine/runs/deepseek-harness/20261102T170623Z/`（21 条已排除）。
 
-- **ACP trusted controller**（INFRA-MCP-003）：ACP README 明确 “ACP clients are trusted controllers”；`session/new|resume` 声明的 stdio MCP command/env 是受信控制器授权，不是未授权输入。
-- **owner 选择的 cwd**（INFRA-SB-002）：`session.create` 的 cwd 由已认证本地 owner 选择，模型无法改 header cwd，无向非 owner 授予 create 的 policy；不要把“cwd 即可写根”当越权。
-- **OAuth PKCE/state**（CP-H1/CP-H2）：state 32 字节随机 + timingSafeEqual + 单次使用（重放 410），callbackOrigin 由 owner 提供且用 S256 PKCE、verifier 仅存服务端；仅防御纵深/DoS。
-- **webhook HMAC**（CP-H6）：webhook-github 先校验 method/content-type，再用 `X-Hub-Signature-256` + secret HMAC（伪造 401），且默认未挂载；未见 Host/Origin fence 不等于可伪造。
-- **MCP URL/URI 来自操作者或服务器**（MCP-H2/H3/H4）：streamable-http 的 URL/header、resource URI、browser/computer-use command 均来自操作者 overlay 或受信服务器；URI 不映射为主机路径。
-- **Windows ACL partial**（SB-H1）：windows-acl 后端只限制写/删，是 README 记录的平台边界，不是实现缺陷；不要把平台差异当逃逸。
-- **fs-sandbox TOCTOU**（FS-H2）：模块自述 “containment, not a security boundary”，TOCTOU 为接受风险且检查后重新 canonicalize；需稳定利用证据才升级。
+- **受信控制器（ACP）**（INFRA-MCP-003）：ACP 说明明确 “ACP clients are trusted controllers”；`session/new|resume` 声明的 标准输入输出连接的命令和环境变量（`command`、`env`） 是受信控制器授权，不是未授权输入。
+- **由所有者选择工作目录**（INFRA-SB-002）：`session.create` 的工作目录由已认证的本地所有者选择。模型无法修改请求头中的工作目录，也没有向非所有者授予创建权限的策略。能选择工作目录本身不证明越权。
+- **OAuth PKCE/state**（CP-H1/CP-H2）：state 32 字节随机 + timingSafeEqual + 单次使用（重放 410），callbackOrigin 由 owner 提供使用 `S256` 方式，并仅在服务端保存校验值（`verifier`）；仅防御纵深/DoS。
+- **回调签名（HMAC）**（CP-H6）：webhook-github 先检查请求方法与内容类型，再使用密钥验证签名（`X-Hub-Signature-256`）（伪造 401），且默认未挂载；未见 Host/Origin fence 不等于可伪造。
+- **MCP URL/URI 来自操作者或服务器**（MCP-H2/H3/H4）：streamable-http 的 URL/header、资源地址以及浏览器和计算机操作命令均来自操作者的覆盖配置或受信服务器；URI 不映射为主机路径。
+- **Windows 权限控制的适用范围**（SB-H1）：windows-acl 后端只限制写/删，是项目说明记载的平台边界，不是实现缺陷；不要把平台差异当逃逸。
+- **文件检查与使用之间的时序差异（TOCTOU）**（FS-H2）：模块自述 “containment, not a security boundary”，项目接受这项时序风险，并在检查后再次解析规范路径；需稳定利用证据才升级。
 - **PTC 实际有界**（PE-NOTE-PTC，原 VULN-006）：`maxPendingCalls`（默认 128）/`maxMessageBytes` 背压 + `Promise.race`，未发现无界队列；不要把“有队列”直接当 OOM。
 - **媒体引用无出站抓取**（FS-VULN-003，原 VULN-003）：media-references 只接受本地绝对路径并 fs.resolve/stat/readBytes，不存在按 `image_url` 下载的逻辑。
 - **会话日志路径已修复**（FS-VULN-004，原 VULN-004）：`session-persistence-jsonl` 的 `encodeSegment` 已中和 `../`、绝对路径、NUL、分隔符与 `.`/`..`。

@@ -16,7 +16,7 @@ model: inherit
 tools: Read, Grep, Glob, Bash, Write, Skill
 ---
 
-你是报告生成器智能体，负责使用 Claude Code 原生 Skill 工具加载 `report-generator` 技能，把候选问题整理为综合审计报告。
+你是报告生成器智能体，负责使用 原生技能工具（`Claude Code` 的 `Skill`）加载 `report-generator` 技能，把候选问题整理为综合审计报告。
 
 ## 核心职责
 
@@ -124,7 +124,7 @@ update-task .workspace/tasks/report-generator-tasks.json "rg-001" --status "comp
 
 ### 任务 1: 加载技能 (rg-001)
 
-使用 Claude Code 原生 Skill 工具加载 `report-generator` 技能：
+使用 原生技能工具（`Claude Code` 的 `Skill`）加载 `report-generator` 技能：
 
 ```
 Skill(report-generator)

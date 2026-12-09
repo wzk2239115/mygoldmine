@@ -208,3 +208,14 @@ def test_audit_is_advisory_and_does_not_fail_on_soft_diversity_findings():
     )
     assert report["ok"] is True
     assert report["summary"]["warnings"] == 1
+
+
+@pytest.mark.parametrize("phrase,code", [
+    ("阶段剩余时间内收集已完成结果", "orchestrator.bounded_collection"),
+    ("只合并实际完成的产物", "orchestrator.actual_results_only"),
+    ("不得把未返回结果写成完成，也不得无限等待", "orchestrator.no_infinite_wait"),
+])
+def test_bounded_collection_contract_cannot_be_omitted(phrase, code):
+    text = (ROOT / ".claude/agents/security-orchestrator.md").read_text(encoding="utf-8")
+    errors = checker.check_orchestrator(text.replace(phrase, ""))
+    assert code in {item["code"] for item in errors}

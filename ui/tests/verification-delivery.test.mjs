@@ -8,7 +8,7 @@ import {verificationReports} from '../server/verification-delivery.mjs';
 import {manifest} from '../server/claude-workflows.mjs';
 
 function fixture(t) {
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'verification-contract-'));
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'verification-contract-')));
  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const dir=path.join(root,'F-1');fs.mkdirSync(dir);
  fs.writeFileSync(path.join(dir,'check.sh'),'echo checked');

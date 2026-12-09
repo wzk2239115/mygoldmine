@@ -1,0 +1,91 @@
+name: 技能真实清点回归
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 19 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: skill-regression
+  cancel-in-progress: false
+jobs:
+  release-resources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install "PyYAML>=6,<7"
+      - name: 检查整个目录的版本交付资源
+        run: |
+          mkdir -p "$RUNNER_TEMP/skill-release"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/skill-release"
+          python scripts/ci/check_skills.py --delivery-root "$RUNNER_TEMP/skill-release" --strict-resources
+  regression:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: skill-ci
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 检查可信环境配置
+        id: config
+        env:
+          MODEL: ${{ vars.SKILL_TEST_MODEL }}
+          BASELINE: ${{ vars.SKILL_BASELINE_SHA }}
+        run: |
+          if [ -z "$MODEL" ] || ! [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '未执行：需要固定模型和已审核的完整基线提交编号。' >> "$GITHUB_STEP_SUMMARY"
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.config.outputs.ready == 'true'
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        if: steps.config.outputs.ready == 'true'
+        with:
+          node-version: '22'
+      - name: 安装固定智能体客户端
+        if: steps.config.outputs.ready == 'true'
+        run: npm install -g @anthropic-ai/claude-code@2.1.63
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ready == 'true'
+        with:
+          ref: ${{ vars.SKILL_BASELINE_SHA }}
+          path: .baseline
+          persist-credentials: false
+      - name: 安装元数据解析器
+        if: steps.config.outputs.ready == 'true'
+        run: python -m pip install "PyYAML>=6,<7"
+      - name: 检查当前版本交付和安装链接
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/skill-delivery" "$RUNNER_TEMP/skill-installed"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/skill-delivery"
+          ln -s "$RUNNER_TEMP/skill-delivery/.claude" "$RUNNER_TEMP/skill-installed/.claude"
+          python scripts/ci/check_skills.py --delivery-root "$RUNNER_TEMP/skill-delivery" --strict-resources
+          python scripts/ci/check_skills.py --skill unauth-route-scanner --strict-resources --root "$RUNNER_TEMP/skill-delivery" --installed-root "$RUNNER_TEMP/skill-installed"
+      - name: 同模型比较当前与基线技能
+        if: steps.config.outputs.ready == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.SKILL_TEST_API_KEY }}
+          ANTHROPIC_BASE_URL: ${{ vars.SKILL_TEST_BASE_URL }}
+          SKILL_TEST_MODEL: ${{ vars.SKILL_TEST_MODEL }}
+        run: python scripts/ci/run_skill_cases.py --root "$RUNNER_TEMP/skill-delivery" --baseline-root .baseline --output "$RUNNER_TEMP/skill-result.json"
+      - name: 保存不含原始会话的结果
+        if: always() && steps.config.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: skill-regression
+          path: ${{ runner.temp }}/skill-result.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -57,6 +57,10 @@ if command -v ruff >/dev/null 2>&1; then
         tests/test_redteam_harness_preflight.py \
         scripts/ci/check_expression.py \
         tests/test_expression_audit.py \
+        scripts/ci/check_skills.py \
+        scripts/ci/run_skill_cases.py \
+        scripts/ci/skill_readonly_hook.py \
+        tests/test_skill_ci.py \
         scripts/workflow/report_quality.py \
         scripts/workflow/flow_worker.py \
         scripts/watch/watch.py \
@@ -87,6 +91,9 @@ python3 scripts/ci/check_expression.py \
     --allow-unreadable .claude/skills/integer-overflow-analyzer/general.md \
     --allow-unreadable .claude/skills/numeric-conversion-error-analyzer/general.md \
     --limit 5
+
+echo "== skill integrity =="
+python3 scripts/ci/check_skills.py --strict-resources
 
 echo "== pytest (deterministic) =="
 python3 -m pytest -q tests

@@ -77,7 +77,7 @@ def _active_sections(bank, project, scope, versions):
     cid = versions.get(key)
     if not cid:
         return None
-    current = bank.candidate(cid)
+    current = bank.validate_version(cid)
     sections = current.get("provenance", {}).get("sections")
     if not isinstance(sections, dict) or not sections:
         sections = {"previous-audit-rules": current["content"]}
@@ -314,6 +314,7 @@ def apply_updates(bank, root, project):
             version.mkdir(parents=True, exist_ok=True)
             _write_version_text(version / "SKILL.md", candidate["content"])
             write(version / "manifest.json", candidate)
+            bank.validate_version(cid)
         if plan:
             write(bank.root / "active.json", pending_active)
         for request_id, candidate, publication, previous, name, scope in plan:

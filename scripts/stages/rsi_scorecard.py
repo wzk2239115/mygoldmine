@@ -156,6 +156,6 @@ def scorecard(repo: Path, run: Path, project: str, history_limit: int = 8):
             "JEV 是初筛优先级信号，不是漏洞概率或最终结论。",
             "AgentCov 读取记录是过程证据，不等同于理解或审计质量。",
             "资源效率因缺少阶段二归属的完整成本数据而暂不评分。",
-            "评分卡不改变 finding、验证、审核、发布或 RSI 工作流状态。",
+            "评分卡不改变候选问题、验证、审核、发布或 RSI 工作流状态。",
         ],
     }

@@ -7,7 +7,7 @@ import {EventEmitter} from 'node:events';
 import {startCycle,stopCycle,cycleStatus} from '../server/learning-cycles.mjs';
 
 function fixture(t) {
- const repoRoot=fs.mkdtempSync(path.join(os.tmpdir(),'cycle-control-'));
+ const repoRoot=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'cycle-control-')));
  t.after(()=>fs.rmSync(repoRoot,{recursive:true,force:true}));
  const run={project:'demo',runDir:path.join(repoRoot,'runs/demo/one'),isLive:false};
  const source=path.join(repoRoot,'targets/demo');fs.mkdirSync(source,{recursive:true});
@@ -57,7 +57,8 @@ test('持续模式显式交给控制器，完整轮数排除节点重跑和失�
  const steps=['environment','orchestrator','visual','verify','redteam-lab','redteam-agent','judge','learner'];
  const state={project:'demo',runDir:f.run.runDir,engine:'claude-workflow',status:'completed',steps,receipts:steps.map(node=>({node,status:'degraded'}))};
  const save=()=>fs.writeFileSync(path.join(folder,'state.json'),JSON.stringify(state));
- save();assert.equal(cycleStatus(f.repoRoot,'demo').completed_rounds,1);
- state.steps=steps.slice(5);save();assert.equal(cycleStatus(f.repoRoot,'demo').completed_rounds,0);
- state.steps=steps;state.status='failed';save();assert.equal(cycleStatus(f.repoRoot,'demo').completed_rounds,0);
+ save();assert.equal(cycleStatus(f.repoRoot,'demo').total_completed_rounds,1);
+ assert.equal(cycleStatus(f.repoRoot,'demo').completed_rounds,0);
+ state.steps=steps.slice(5);save();assert.equal(cycleStatus(f.repoRoot,'demo').total_completed_rounds,0);
+ state.steps=steps;state.status='failed';save();assert.equal(cycleStatus(f.repoRoot,'demo').total_completed_rounds,0);
 });

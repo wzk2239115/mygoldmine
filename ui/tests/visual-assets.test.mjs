@@ -7,7 +7,7 @@ import {visualAsset,visualRoot} from '../server/visual-assets.mjs';
 import {artifactLink} from '../src/artifact-links.mjs';
 
 test('视觉接口选择最近完成批次，不混用旧图，不受未完成批次影响',t=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'visual-assets-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'visual-assets-')));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const run={runDir:path.join(root,'one')};fs.mkdirSync(path.join(run.runDir,'visual-rendered'),{recursive:true});
  fs.writeFileSync(path.join(run.runDir,'visual-rendered','old.webp'),'old');
  for(const [id,status] of [['a','completed'],['b','running']]){

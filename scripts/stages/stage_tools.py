@@ -50,7 +50,7 @@ SPECS = {
             "report_file": {
                 "type": "string",
                 "minLength": 1,
-                "description": "工具返回的本次审计报告草稿路径；修正时复用全部候选，无需重传 findings",
+                "description": "工具返回的本次审计报告草稿路径；修正时复用全部候选，无需重传候选列表（findings）",
             },
             "finding_updates": {
                 "type": "array",
@@ -260,12 +260,12 @@ def materialize(stage, root, args, task):
         updates = args.get("finding_updates", [])
         if source:
             if "findings" in args:
-                raise ValueError("复用报告草稿时不能同时重传 findings；使用 finding_updates 修正已有候选")
+                raise ValueError("复用报告草稿时不能同时重传候选列表（findings），请通过更新列表（finding_updates）修正已有候选")
             source_path, payload = package_file(root, source)
             try:
                 document = json.loads(payload)
             except (ValueError, UnicodeError) as exc:
-                raise ValueError("报告草稿必须是 UTF-8 JSON 对象：" + source_path) from exc
+                raise ValueError("报告草稿必须是 采用 UTF-8 编码的 JSON 对象：" + source_path) from exc
             if not isinstance(document, dict):
                 raise ValueError("报告草稿必须是 JSON 对象")
             for key in ("project_name", "metadata", "overview", "coverage"):
@@ -273,13 +273,13 @@ def materialize(stage, root, args, task):
                     document[key] = copy.deepcopy(args[key])
         else:
             if "findings" not in args:
-                raise ValueError("首次提交需要 findings；修正已有报告请传 report_file")
+                raise ValueError("首次提交需要候选列表（findings）。修正已有报告请传报告路径（report_file）")
             if updates:
                 raise ValueError("finding_updates 只能与 report_file 一同使用")
         if updates:
             findings = document.get("findings")
             if not isinstance(findings, list):
-                raise ValueError("报告草稿缺少 findings 数组，无法按编号修正")
+                raise ValueError("报告草稿缺少候选数组（findings），无法按编号修正")
             seen = set()
             for update in updates:
                 identifier = update["id"]
@@ -319,7 +319,7 @@ def materialize(stage, root, args, task):
         document = copy.deepcopy(args["design"])
     elif stage == "redteam-lab":
         if ("scenario" in args) == ("blocked" in args):
-            raise ValueError("scenario 与 blocked 必须且只能提交一个")
+            raise ValueError("场景结果（scenario）与受阻结果（blocked）必须且只能提交一个")
         blocked = "blocked" in args
         document = copy.deepcopy(args["blocked"] if blocked else args["scenario"])
         filename = "blocked.json" if blocked else "scenario.json"
@@ -332,9 +332,9 @@ def materialize(stage, root, args, task):
         document = copy.deepcopy(raw.get("result", raw))
     elif stage == "learner":
         document["schema_version"] = 1
-        from producer_contract import learning_evidence_path
+        from producer_contract import package_file
         for row in document.get("conclusions", []):
-            row["evidence"] = [str(learning_evidence_path(root, value))
+            row["evidence"] = [package_file(root, value)[0]
                                for value in row.get("evidence", [])]
     if stage != "judge":
         for key in ("project", "finding_id"):

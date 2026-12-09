@@ -11,8 +11,9 @@ def test_orchestrator_references_new_audit_skills_and_filter():
     text = (ROOT / ".claude/agents/security-orchestrator.md").read_text(encoding="utf-8")
     for name in ("audit-coverage-planner", "audit-hypothesis-tracer", "audit-review-planner"):
         assert name in text
-    assert "以 `-planner` 结尾" in text
-    assert "以 `-tracer` 结尾" in text
+    assert "不按 Skill 名称后缀或固定名称白名单拒绝任务" in text
+    assert ".claude/skills/<name>/SKILL.md" in text
+    assert "实际加载；加载失败时标记 `blocked`，不得静默替换为其他技能" in text
 
 
 def test_new_skills_have_required_frontmatter_and_references():

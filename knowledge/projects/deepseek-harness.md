@@ -64,8 +64,8 @@
 
 1. INFRA-CONFIG-001 `.env` → `GIT_CONFIG_PARAMETERS` → 未沙箱 git（High，唯一 High）。
 2. INFRA-FS-001 读路径无工作区围栏（原 VULN-001/002）。
-3. INFRA-MCP-001/002 MCP 内容无标注 / schema 无界。
-4. INFRA-SB-004 auto-review 卸载 fail-open。
+3. INFRA-MCP-001/002 MCP 内容缺少标注，结构定义没有上限。
+4. INFRA-SB-004 卸载自动审核组件（`auto-review`）时放行。
 5. VULN-003/004/006 已排除（媒体无出站抓取 / 会话日志路径已修复 / PTC 有界），不再优先。
 
 ## 六条审计 lane（2026-10-30 run 实证）
@@ -84,19 +84,19 @@
 
 ## 2026-11-02 静态审计新增（commit `22ddee37`，全部 unverified/static）
 
-案例：`knowledge/cases/deepseek-harness/2026-11-02-static-audit.md`。本轮 11 findings / 5 hypotheses / 21 rejected，无 confirmed。
+案例：`knowledge/cases/deepseek-harness/2026-11-02-static-audit.md`。本轮记录 11 条候选问题、5 条待核实假设和 21 条排除记录，没有已确认项。
 
-- **INFRA-CONFIG-001（high，requires-config）**：`.env` 可注入 `GIT_CONFIG_PARAMETERS` 的残留面。启动层 `BOOTSTRAP_NAMES` 只拒绝 `GIT_CONFIG_GLOBAL/SYSTEM/COUNT`，漏了 `GIT_CONFIG_PARAMETERS`；`scrubbedParentEnv` 也只按 KEY/PASSWORD/SECRET/TOKEN 与 `DSH_` 过滤，不剥 `GIT_*`。该变量透传给未沙箱 git 子进程，被解析为可执行外部命令的配置键。**workspace-changes 每轮 turn/start 自动 git 快照是稳定 sink**；`GIT_CONFIG_COUNT=0` 不能抑制 PARAMETERS。次要 sink：plugin-manager `git ls-remote`。修复：把 `GIT_CONFIG_PARAMETERS` 及相关 `GIT_*` 加入拒绝名单并在 git spawn 处清空。
-- **INFRA-FS-001（medium，default）**：读路径无工作区围栏。tool-fs `read/read_image`、`workspaceFiles.read/readBytes/stat`、`/api/file` 均无前缀校验；fs-sandbox 只围栏写。真实影响依赖提示词注入后数据外泄（读授权 ≠ 围栏）。**更正**：知识库旧“文件读取有工作区前缀校验”说法错误。
+- **INFRA-CONFIG-001（high，requires-config）**：`.env` 可注入 `GIT_CONFIG_PARAMETERS` 的残留面。启动层 `BOOTSTRAP_NAMES` 只拒绝 `GIT_CONFIG_GLOBAL/SYSTEM/COUNT`，漏了 `GIT_CONFIG_PARAMETERS`；`scrubbedParentEnv` 也只按 KEY/PASSWORD/SECRET/TOKEN 与 `DSH_` 过滤，不剥 `GIT_*`。该变量透传给未沙箱 git 子进程，被解析为可执行外部命令的配置键。**workspace-changes 每轮 turn/start 自动 git 快照是稳定触发点**；`GIT_CONFIG_COUNT=0` 不能抑制 PARAMETERS。次要 触发点：plugin-manager `git ls-remote`。修复：把 `GIT_CONFIG_PARAMETERS` 及相关 `GIT_*` 加入拒绝名单并在 git spawn 处清空。
+- **INFRA-FS-001（medium，default）**：读路径无工作区围栏。`tool-fs` 的 `read/read_image`、`workspaceFiles.read/readBytes/stat`、`/api/file` 均无前缀校验；fs-sandbox 只围栏写。真实影响依赖提示词注入后数据外泄（读授权 ≠ 围栏）。**更正**：知识库旧“文件读取有工作区前缀校验”说法错误。
 - **INFRA-MCP-001（medium，requires-config）**：MCP 内容无不可信标注。instructions、工具结果文本、resource 渲染原样进入 systemPrompt/上下文；未复用 web 工具的 `EXTERNAL_WEB_CONTENT_NOTICE`。
-- **INFRA-MCP-002（medium，requires-config）**：MCP schema/结果无界。inputSchema/description 原样透传、无字节/数量上限，单条结果无统一字节上限；只有 output.schema 走 `assertSupportedJsonSchema`。
-- **INFRA-SB-004（medium，requires-config）**：auto-review 卸载 fail-open。运行时卸载实验插件、root fiber 仍 ACTIVE 时，把 auto 会话切到 `danger-full-access` + `approval: never`（安全组件消失即放宽权限）。修复：回退到最窄模式或拒绝卸载。
+- **INFRA-MCP-002（medium，requires-config）**：MCP 结构定义与结果缺少上限。inputSchema/description 原样透传、无字节/数量上限，单条结果无统一字节上限；只有 `output.schema` 使用 `assertSupportedJsonSchema`。
+- **INFRA-SB-004（medium，requires-config）**：卸载自动审核组件（`auto-review`）时放行。运行时卸载实验插件、根任务（`root fiber`）仍处于活动状态（`ACTIVE`） 时，把 auto 会话切到 `danger-full-access` + `approval: never`（安全组件消失即放宽权限）。修复：回退到最窄模式或拒绝卸载。
 - **INFRA-SB-003（medium，opt-in）**：`sdk-minimal` 硬编码 `danger-full-access`，README 已声明需隔离工作区。
-- **低危加固项**：INFRA-CP-001（`/plugins`、`/plugins/events` 绕过 Connection.admit）、INFRA-CP-002（内部异常回显）、INFRA-SB-001（Web owner 终端 PTY 不经沙箱，设计能力）、INFRA-SB-005（workspace-write 额外共享 `/tmp`/tmpdir，bwrap 私有 tmpfs 不一致）、INFRA-SB-006（`runnerCommand` 无条件标 `enforcement: full`）。
+- **低危加固项**：INFRA-CP-001（`/plugins`、`/plugins/events` 绕过 Connection.admit）、INFRA-CP-002（内部异常回显）、INFRA-SB-001（网页端所有者的终端（PTY） 不经沙箱，设计能力）、INFRA-SB-005（workspace-write 额外共享 `/tmp`/tmpdir，bwrap 私有 tmpfs 不一致）、INFRA-SB-006（`runnerCommand` 无条件标 `enforcement: full`）。
 
-### 验证配方（供下轮 verify-agent 用）
+### 待核实事项（供验证智能体使用）
 
 - INFRA-CONFIG-001：临时目录放 `.env`，仅验证 `GIT_CONFIG_PARAMETERS` 是否进入子进程 env 并被 git 读取配置；不要真正触发 fsmonitor/filter 执行外部命令。用无害配置优先级探针即可，注意旧 git 版本与 gix 差异。
-- INFRA-FS-001：先确认 fs-sandbox 只围栏写、read JSDoc 允许工作区外；用工作区外只读文件验证读授权，不读宿主敏感文件。
-- INFRA-MCP-001/002：构造最小不可信 MCP server 观察是否加 untrusted 前缀、是否有大小上限；不要外连真实第三方。
-- INFRA-SB-004：本地卸载 auto-review 观察会话 preset 是否被静默切到 `danger-full-access`。
+- INFRA-FS-001：先确认 `fs-sandbox` 仅约束写入，`read` 的文档说明允许读取工作区外的文件；用工作区外只读文件验证读授权，不读宿主敏感文件。
+- INFRA-MCP-001/002：构造最小不受信的 MCP 服务端 观察是否加 untrusted 前缀、是否有大小上限；不要外连真实第三方。
+- INFRA-SB-004：本地卸载自动审核组件（`auto-review`）观察会话预设 是否被静默切到 `danger-full-access`。

@@ -417,7 +417,7 @@ class TaskChecker:
         report = Path(run_dir) / "audit-report.json"
         checker = Path(__file__).resolve().parents[2] / "scripts/mine/check_report.py"
         if not report.exists() or not checker.exists():
-            return  # 缺失产物仍由既有产物检查和最终质量门槛处理。
+            return  # 缺失产物仍由既有产物检查和最终完整性检查处理。
         spec = importlib.util.spec_from_file_location("audit_report_checker", checker)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

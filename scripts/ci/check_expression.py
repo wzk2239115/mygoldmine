@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import sys
+import tokenize
 from collections import Counter
 from pathlib import Path
 
@@ -233,6 +235,57 @@ def fingerprint(finding: dict[str, str | int]) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def python_text_lines(text: str) -> list[str]:
+    """Keep string literals and comments, not Python statement syntax.
+
+    On tokenization failure inspect the original source rather than losing coverage.
+    Preserve positions so existing finding fingerprints still use original lines.
+    """
+    lines = text.splitlines()
+    visible = [[" "] * len(line) for line in lines]
+    kinds = {tokenize.STRING, tokenize.COMMENT}
+    kinds.add(getattr(tokenize, "FSTRING_MIDDLE", tokenize.STRING))
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type not in kinds:
+                continue
+            for number in range(token.start[0], token.end[0] + 1):
+                start = token.start[1] if number == token.start[0] else 0
+                end = token.end[1] if number == token.end[0] else len(lines[number - 1])
+                visible[number - 1][start:end] = lines[number - 1][start:end]
+    except (tokenize.TokenError, IndentationError, IndexError):
+        return lines
+    return ["".join(line) for line in visible]
+
+
+def interface_text_lines(text: str, suffix: str) -> list[str]:
+    """Extract interface strings, template text, JSX text and comments."""
+    from tree_sitter import Language, Parser
+    from tree_sitter_javascript import language
+    from tree_sitter_typescript import language_tsx, language_typescript
+
+    grammar = {".ts": language_typescript, ".tsx": language_tsx}.get(suffix, language)
+    tree = Parser(Language(grammar())).parse(text.encode("utf-8"))
+    original = text.splitlines()
+    if tree.root_node.has_error:
+        return original
+
+    parts: list[list[str]] = [[] for _ in original]
+    pending = [tree.root_node]
+    while pending:
+        node = pending.pop()
+        if node.type in {"string", "string_fragment", "jsx_text", "comment"}:
+            value = node.text.decode("utf-8")
+            # Keep prose together even when JSX wraps some words in an inline tag.
+            # Standalone machine strings elsewhere do not make prose on that line bilingual.
+            if node.type == "jsx_text" or CJK.search(value):
+                for number, line in enumerate(value.splitlines(), node.start_point.row):
+                    parts[number].append(line)
+        else:
+            pending.extend(reversed(node.named_children))
+    return [" · ".join(line) for line in parts]
+
+
 def audit(root: Path) -> dict:
     discovered = discover_files(root)
     scopes: dict[str, dict[str, int]] = {}
@@ -261,6 +314,12 @@ def audit(root: Path) -> dict:
         summary["scanned"] += 1
         markdown = path.suffix == ".md"
         fenced = False
+        if path.suffix == ".py":
+            prose_lines = python_text_lines(text)
+        elif scope == "interface":
+            prose_lines = interface_text_lines(text, path.suffix)
+        else:
+            prose_lines = lines
         for number, original in enumerate(lines, 1):
             stripped = original.lstrip()
             if markdown and (stripped.startswith("```") or stripped.startswith("~~~")):
@@ -268,7 +327,7 @@ def audit(root: Path) -> dict:
                 continue
             if fenced:
                 continue
-            visible = visible_text(original, markdown)
+            visible = visible_text(prose_lines[number - 1], markdown)
             if not CJK.search(visible):
                 continue
             summary["cjk_lines"] += 1

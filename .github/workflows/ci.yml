@@ -82,3 +82,18 @@ jobs:
         run: python -m pytest -q tests/test_verify_delivery_isolation.py tests/test_stage_tools.py
       - name: Verify partial lab, execution and review deliveries
         run: node --test ui/tests/partial-lab-delivery.test.mjs ui/tests/partial-agent-delivery.test.mjs ui/tests/partial-judge-delivery.test.mjs ui/tests/optional-visual.test.mjs
+
+  skill-integrity:
+    name: 技能目录确定性检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python scripts/ci/check_skills.py --strict-resources
+      - run: python -m pytest -q tests/test_skill_ci.py tests/test_audit_skill_updates.py tests/test_stage_skill_bank.py tests/test_stage_tools.py

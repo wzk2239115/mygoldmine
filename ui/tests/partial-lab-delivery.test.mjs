@@ -9,7 +9,7 @@ import {partialLabDelivery} from '../server/partial-lab-delivery.mjs';
 import {labTasks} from '../server/lab-tasks.mjs';
 
 test('13 个成员中 10 个有效交付继续，缺少交付的 3 个成员在界面标记',t=>{
- const base=fs.mkdtempSync(path.join(os.tmpdir(),'partial-lab-'));
+ const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'partial-lab-')));
  t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
  const runDir=path.join(base,'runs/demo/one');
  const attempt=runDir+'.meta/node-retries/redteam-lab/attempt';

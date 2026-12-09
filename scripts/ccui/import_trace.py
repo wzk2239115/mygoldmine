@@ -8,7 +8,7 @@ from import_runs import convert_run
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="将一个 Claude Code 节点轨迹导入只读会话")
+    parser = argparse.ArgumentParser(description="将客户端（Claude Code）的节点轨迹导入只读会话")
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--home", required=True)
     parser.add_argument("--raw", required=True)
