@@ -15,7 +15,7 @@ const CHROME = process.env.CHROME_BIN || `${process.env.HOME}/.cache/ms-playwrig
 async function waitFor(url, attempts = 60) {
   for (let i = 0; i < attempts; i += 1) {
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
       if (response.ok) return response;
     } catch {}
     await sleep(250);
@@ -33,8 +33,12 @@ class Cdp {
   async connect() {
     this.ws = new WebSocket(this.url);
     await new Promise((resolve, reject) => {
-      this.ws.addEventListener('open', resolve, { once: true });
-      this.ws.addEventListener('error', reject, { once: true });
+      const opened = () => { clearTimeout(timer); resolve(); };
+      const failed = () => { clearTimeout(timer); reject(new Error('无法连接测试浏览器')); };
+      const timer = setTimeout(failed, 10000);
+      this.ws.addEventListener('open', opened, { once: true });
+      this.ws.addEventListener('error', failed, { once: true });
+      this.ws.addEventListener('close', failed, { once: true });
     });
     this.ws.addEventListener('message', (event) => {
       const message = JSON.parse(String(event.data));
@@ -42,6 +46,7 @@ class Cdp {
       const waiter = this.pending.get(message.id);
       if (!waiter) return;
       this.pending.delete(message.id);
+      clearTimeout(waiter.timer);
       if (message.error) waiter.reject(new Error(message.error.message));
       else waiter.resolve(message.result);
     });
@@ -50,7 +55,15 @@ class Cdp {
   send(method, params = {}) {
     const id = ++this.id;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      if (this.ws.readyState !== WebSocket.OPEN) {
+        reject(new Error('测试浏览器调试连接已关闭'));
+        return;
+      }
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`测试浏览器操作超时（${method}）`));
+      }, 10000);
+      this.pending.set(id, { resolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -66,6 +79,8 @@ class Cdp {
   }
 
   close() {
+    for (const waiter of this.pending.values()) clearTimeout(waiter.timer);
+    this.pending.clear();
     this.ws?.close();
   }
 }
@@ -93,6 +108,8 @@ function startBrowser(profile) {
     '--headless',
     '--no-sandbox',
     '--disable-background-networking',
+    '--use-mock-keychain',
+    '--password-store=basic',
     '--disable-gpu',
     '--disable-dev-shm-usage',
     '--window-size=1440,1000',
@@ -128,14 +145,21 @@ async function stop(child) {
 }
 
 async function openPage(endpoint) {
-  const response = await fetch(`${endpoint}/json/new?about:blank`, { method: 'PUT' });
+  const response = await fetch(`${endpoint}/json/new?about:blank`, {
+    method: 'PUT', signal: AbortSignal.timeout(10000),
+  });
   const target = await response.json();
   const cdp = new Cdp(target.webSocketDebuggerUrl);
-  await cdp.connect();
-  await cdp.send('Page.enable');
-  await cdp.send('Runtime.enable');
-  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  return cdp;
+  try {
+    await cdp.connect();
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    return cdp;
+  } catch (error) {
+    cdp.close();
+    throw error;
+  }
 }
 
 async function main(root, fixture) {
@@ -175,6 +199,7 @@ async function main(root, fixture) {
   let cdp;
   try {
     cdp = await openPage(await browserEndpoint(profile, browser));
+    console.log('已连接测试浏览器。');
     // Keep this browser fixture in Chinese without changing the server's user setting.
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source: `
       window.__MYGOLDMINE_LANGUAGE__ = 'zh';

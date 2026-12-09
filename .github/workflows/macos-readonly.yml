@@ -30,6 +30,7 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - run: npm ci --prefix ui
       - name: 固定数据浏览器测试
+        timeout-minutes: 4
         env:
           CHROME_BIN: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
         run: npm --prefix ui run test:system
