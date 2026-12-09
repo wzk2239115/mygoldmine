@@ -1,0 +1,49 @@
+name: macOS 只读看板打包
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'ui/**'
+      - 'scripts/platform/**'
+      - '.github/workflows/macos-readonly.yml'
+  push:
+    tags:
+      - 'macos-preview-*'
+
+permissions:
+  contents: read
+
+jobs:
+  apple-silicon:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+          architecture: arm64
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --prefix ui
+      - name: 固定数据浏览器测试
+        env:
+          CHROME_BIN: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        run: npm --prefix ui run test:system
+      - name: 生成试用安装镜像
+        run: node ui/macos/package.mjs "$RUNNER_TEMP/GoldMine-ReadOnly-arm64.dmg"
+      - name: 从安装镜像验证启动、报告与退出
+        run: node ui/macos/smoke.mjs "$RUNNER_TEMP/GoldMine-ReadOnly-arm64.dmg"
+      - name: 生成校验摘要
+        working-directory: ${{ runner.temp }}
+        run: shasum -a 256 GoldMine-ReadOnly-arm64.dmg > GoldMine-ReadOnly-arm64.dmg.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GoldMine-ReadOnly-arm64-preview
+          path: |
+            ${{ runner.temp }}/GoldMine-ReadOnly-arm64.dmg
+            ${{ runner.temp }}/GoldMine-ReadOnly-arm64.dmg.sha256
+          if-no-files-found: error

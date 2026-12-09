@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const uiSource = fileURLToPath(new URL('../', import.meta.url));
 
-export async function prepareSystemFixture(root) {
+export async function prepareSystemFixture(root, { desktop = false } = {}) {
   const ui = path.join(root, 'ui');
   const project = 'system-fixture';
   const runId = '20260101-000000';
@@ -33,10 +33,10 @@ export async function prepareSystemFixture(root) {
     write(`${run}.meta/env-build-agent-1.log`, '固定环境检查日志。\n'),
     write(`${run}/visual/agentic/F-1/task.json`, { finding_id: 'F-1' }),
     write(`${run}/visual/agentic/F-1/agent.log`, '固定展示日志。\n'),
-    write(`runs/.learning-cycle-${project}.lock/claim.json`, { id: 'fixed-cycle' }),
+    ...(!desktop ? [write(`runs/.learning-cycle-${project}.lock/claim.json`, { id: 'fixed-cycle' }),
     write('rsi/stage-skills/cycles/fixed-cycle/status.json', {
       id: 'fixed-cycle', project, status: 'running', max_rounds: 8, rounds: [],
-    }),
+    })] : []),
     write(`${run}/rsi/skillopt/fixture.json`, { summary: '固定学习记录' }),
   ]);
   return { ui, project, runId };

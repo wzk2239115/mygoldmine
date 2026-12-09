@@ -1,0 +1,10 @@
+.project-import-trigger,
+.project-restart,
+.project-remove,
+[data-board-write],
+.agentic-retry-unavailable,
+.artifact-actions [href*="bundle=1"],
+.settings-row:has(button),
+.settings-row:has(select) {
+  display: none !important;
+}
