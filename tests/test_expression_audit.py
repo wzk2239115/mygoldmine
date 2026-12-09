@@ -137,3 +137,12 @@ def test_invalid_interface_syntax_keeps_original_text():
     from scripts.ci.check_expression import interface_text_lines
     source = '<button title="每个 run 独立"'
     assert interface_text_lines(source, ".jsx") == source.splitlines()
+
+
+
+def test_python_keeps_the_same_source_span_for_nested_formatted_strings():
+    from scripts.ci.check_expression import python_text_lines
+
+    formatted = "f\"报告：{f'{run}'}，任务由 worker 处理\""
+    lines = python_text_lines(f"caption = {formatted}\n")
+    assert lines == [f"{' ' * len('caption = ')}{formatted}"]

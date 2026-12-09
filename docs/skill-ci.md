@@ -63,3 +63,5 @@ python3 scripts/ci/run_skill_cases.py \
 完整测试及架构页专项检查均已执行。结果、逐例模型身份、内容摘要、基线对照和外部条件见 [技能检查与版本比较验证记录](skill-ci-verification.md)；所有未通过测试逐项列在 [全仓未通过检查明细](skill-ci-test-failures.md)。没有把专项检查通过当作全仓通过。
 
 2026-12-09 的继续验证见 [验证记录](skill-ci-verification.md) 与 [失败明细](skill-ci-test-failures.md)。模型返回名称与请求名称可能不同；用量汇总键不能代替实际返回身份。当前可信配置尚未证实可固定实际模型版本，因此本轮未重新执行两版五用例比较。
+
+GitHub 仓库变量已登记请求名称 `deepseek/deepseek-v4.1-flash`。这与本机配置中的模型一致。客户端以服务地址 `https://api.360.cn` 发出消息请求，仓库默认值已指向该地址。请求名称不能证明服务固定了实际版本。公开部署看板与夜间模型回归是两个独立入口。

@@ -239,20 +239,37 @@ def python_text_lines(text: str) -> list[str]:
     """Keep string literals and comments, not Python statement syntax.
 
     On tokenization failure inspect the original source rather than losing coverage.
-    Preserve positions so existing finding fingerprints still use original lines.
+    Preserve positions and scan the entire formatted string on every supported Python version.
     """
     lines = text.splitlines()
     visible = [[" "] * len(line) for line in lines]
     kinds = {tokenize.STRING, tokenize.COMMENT}
-    kinds.add(getattr(tokenize, "FSTRING_MIDDLE", tokenize.STRING))
+    fstring_start = getattr(tokenize, "FSTRING_START", None)
+    fstring_end = getattr(tokenize, "FSTRING_END", None)
+    formatted_start = None
+    depth = 0
     try:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
-            if token.type not in kinds:
+            if token.type == fstring_start:
+                if not depth:
+                    formatted_start = token.start
+                depth += 1
                 continue
-            for number in range(token.start[0], token.end[0] + 1):
-                start = token.start[1] if number == token.start[0] else 0
-                end = token.end[1] if number == token.end[0] else len(lines[number - 1])
-                visible[number - 1][start:end] = lines[number - 1][start:end]
+            if token.type == fstring_end:
+                depth -= 1
+                if depth:
+                    continue
+                start, end = formatted_start, token.end
+            elif depth or token.type not in kinds:
+                continue
+            else:
+                start, end = token.start, token.end
+            for number in range(start[0], end[0] + 1):
+                first = start[1] if number == start[0] else 0
+                last = end[1] if number == end[0] else len(lines[number - 1])
+                visible[number - 1][first:last] = lines[number - 1][first:last]
+        if depth:
+            return lines
     except (tokenize.TokenError, IndentationError, IndexError):
         return lines
     return ["".join(line) for line in visible]
