@@ -108,6 +108,8 @@ function startBrowser(profile) {
     '--headless',
     '--no-sandbox',
     '--disable-background-networking',
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
     '--use-mock-keychain',
     '--password-store=basic',
     '--disable-gpu',
@@ -155,6 +157,9 @@ async function openPage(endpoint) {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await cdp.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
     return cdp;
   } catch (error) {
     cdp.close();
@@ -410,9 +415,13 @@ async function main(root, fixture) {
       await sleep(50);
     }
     await cdp.evaluate("document.querySelectorAll('.settings-segment button')[1].click()");
-    await sleep(150);
+    const railBackground = "getComputedStyle(document.querySelector('.rail')).backgroundColor";
+    for (let i = 0; i < 40; i += 1) {
+      if (await cdp.evaluate(railBackground) === 'rgb(23, 23, 23)') break;
+      await sleep(100);
+    }
     assert.equal(await cdp.evaluate("document.documentElement.dataset.theme"), 'dark');
-    assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('.rail')).backgroundColor"), 'rgb(23, 23, 23)');
+    assert.equal(await cdp.evaluate(railBackground), 'rgb(23, 23, 23)');
     assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('.refinery-strip')).backgroundColor"), 'rgb(27, 29, 32)');
     await cdp.evaluate("document.querySelectorAll('.settings-segment button')[0].click()");
     await cdp.evaluate("document.querySelector('[aria-describedby=\"nav-settings-tooltip\"]').click()");
