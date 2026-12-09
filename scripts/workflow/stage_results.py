@@ -148,18 +148,18 @@ def build_stage_results(latest, root, runs):
                                 or report.get("verdict") != "confirmed"
                                 or report.get("evidence_class") != "runtime"
                                 or report.get("synthesized")):
-                            raise ValueError("蓝队确认缺少匹配的运行时报告")
+                            raise ValueError("POC 确认缺少匹配的运行时报告")
                         result["artifact"] = document.relative_to(root).as_posix()
                     elif name == "red" and result["status"] == "flag_captured":
                         if states[key]["stageResults"]["blue"].get("status") != "confirmed":
-                            raise ValueError("当前蓝队批次尚未确认，旧红队结果不用于当前候选")
+                            raise ValueError("当前 POC 验证批次尚未确认，旧 DEEP-POC 结果不用于当前候选")
                         document = inside(Path(row.get("run_dir") or "") / "result.json", workspace)
                         data = read(document)
                         finding = read(document.parent / "finding.json")
                         if (data.get("project") != project
                                 or str(finding.get("id") or finding.get("finding_id")).upper()
                                 != identifier):
-                            raise ValueError("红队结果的项目或候选编号不匹配")
+                            raise ValueError("DEEP-POC 结果的项目或候选编号不匹配")
                         proof = recompute_flag_provenance(document.parent, data)
                         result.update(provenanceVerified=True, evidenceHash=proof["flag_sha256"],
                                       artifact=document.relative_to(root).as_posix())
@@ -186,7 +186,7 @@ def build_stage_results(latest, root, runs):
                             if (data.get("flag_provenance_verified") != proof
                                     or not red.get("provenanceVerified")
                                     or red.get("evidenceHash") != proof["flag_sha256"]):
-                                raise ValueError("独立审核与当前红队批次的证据不一致")
+                                raise ValueError("独立审核与当前 DEEP-POC 验证批次的证据不一致")
                             result["provenanceVerified"] = True
                     upstreams = ["blue"] if name == "red" else (
                         ["blue", "red"] if name == "judge" else [])

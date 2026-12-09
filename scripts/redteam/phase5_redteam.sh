@@ -25,14 +25,14 @@ usage() {
 
 选项:
   --max N                  手动单批最多选择条数（默认 5）
-  --drain                  自动传递全部符合蓝队确认条件的候选
+  --drain                  自动传递全部符合 POC 确认条件的候选
   --severity LIST          逗号分隔的严重级别（默认 critical,high）
   --finding-id ID          只选择指定候选问题编号（自动流转用）
-  --model MODEL            红队模型（默认 $REDTEAM_MODEL 或审计模型）
+  --model MODEL            DEEP-POC 模型（默认 $REDTEAM_MODEL 或审计模型）
   --base-url URL           模型服务地址（默认 $REDTEAM_BASE_URL）
   --api-key KEY            模型服务密钥（默认 $REDTEAM_API_KEY 或 local）
   --build-timeout SEC      隔离验证环境构建超时（默认 1260 秒）
-  --agent-timeout SEC      红队智能体超时（默认 7200 秒）
+  --agent-timeout SEC      DEEP-POC 智能体超时（默认 7200 秒）
   --judge-timeout SEC      独立审核超时（默认 360 秒）
   --judge-claude BIN       独立审核命令行工具（默认 claude）
   --judge-claude-model M   独立审核模型（默认空）
@@ -117,7 +117,7 @@ SELECTION="$OUTPUT/selection.json"
     --max "$MAX" --severity "$SEVERITY" --finding-id "$FINDING_ID_FILTER" "${DRAIN_ARGS[@]}" \
     > "$OUTPUT/blue-handoff.log"
 SELECT_RC=$?
-[ "$SELECT_RC" -eq 0 ] || die "无法读取蓝队确认和交付产物（returncode=$SELECT_RC）" 3
+[ "$SELECT_RC" -eq 0 ] || die "无法读取 POC 确认和交付产物（returncode=$SELECT_RC）" 3
 
 SELECTED="$("$PYTHON" -c 'import json,sys; print(len(json.load(open(sys.argv[1], encoding="utf-8")).get("candidates", [])))' "$CANDIDATES")" \
     || die "无法读取 candidates.json"
@@ -238,7 +238,7 @@ payload = {
         "duplicates_skipped": selection.get("duplicates_skipped"),
     },
     "candidates": candidates,
-    "blue_gate": {"reason": selection.get("gate_reason") or "没有蓝队已确认且交付完整的候选", "excluded": selection.get("excluded", [])},
+    "blue_gate": {"reason": selection.get("gate_reason") or "没有 POC 已确认且交付完整的候选", "excluded": selection.get("excluded", [])},
     "batch": {
         "out_dir": batch_out,
         "returncode": batch_returncode,
@@ -273,7 +273,7 @@ lines = [
     "",
 ]
 if not candidates and selection.get("excluded"):
-    lines += ["蓝队交付未满足红队构建条件，未启动场景构建。", ""]
+    lines += ["POC 交付未满足 DEEP-POC 场景构建条件，未启动场景构建。", ""]
     lines += [f"- {cell(item.get('id'))}: {cell(item.get('reason'))}" for item in selection["excluded"]]
 if final_status == "no_findings":
     lines += ["No findings matched the severity filter; the batch was not run.", ""]
@@ -310,7 +310,7 @@ PY
 
 if [ "$SELECTED" -eq 0 ]; then
     write_summary "-" "" "false" "" "no_findings" || die "无法写入 summary"
-    log "没有满足严重度、蓝队确认和交付完整性条件的候选；未启动红队批次"
+    log "没有满足严重度、POC 确认和交付完整性条件的候选；未启动 DEEP-POC 验证批次"
     exit 0
 fi
 

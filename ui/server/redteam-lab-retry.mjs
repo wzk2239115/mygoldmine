@@ -11,15 +11,15 @@ function blueSelection(run,output) {
   const args=[helper,'--run-dir',run.runDir,'--project',run.project,'--reuse-selection','--refresh-selection','--drain','--severity','critical,high,medium,low,info','--max','10000'];
   if(output)args.push('--output',output);else args.push('--inspect');
   const result=spawnSync('python3',args,{encoding:'utf8',timeout:30000,maxBuffer:2*1024*1024});
-  if(result.error)throw Error(`蓝队交付检查失败：${result.error.message}`);
-  let value;try{value=JSON.parse(result.stdout);}catch{throw Error('无法读取蓝队交付检查结果');}
-  if(result.status!==0 || value.error)throw Error(value.error || '蓝队交付检查失败');
+  if(result.error)throw Error(`POC 交付检查失败：${result.error.message}`);
+  let value;try{value=JSON.parse(result.stdout);}catch{throw Error('无法读取 POC 交付检查结果');}
+  if(result.status!==0 || value.error)throw Error(value.error || 'POC 交付检查失败');
   if(value.gate_reason)throw Error(value.gate_reason);
   return value;
 }
 export function labCandidates(run) {
   const selection=blueSelection(run);
-  if(!selection.candidates.length)throw Error(`没有蓝队已确认且产物完整的候选${selection.excluded.length?'：'+selection.excluded.slice(0,5).map(item=>`${item.id} ${item.reason}`).join('；'):''}`);
+  if(!selection.candidates.length)throw Error(`没有 POC 已确认且产物完整的候选${selection.excluded.length?'：'+selection.excluded.slice(0,5).map(item=>`${item.id} ${item.reason}`).join('；'):''}`);
   return selection.candidates;
 }
 export function prepareLabRetry(run,workspace) {
@@ -28,7 +28,7 @@ export function prepareLabRetry(run,workspace) {
   const reportData=JSON.parse(report);
   const originals=new Map((reportData.findings || reportData.vulnerabilities || []).map(item=>[item.id || item.finding_id,item]));
   const root=path.join(workspace,'redteam'), selection=blueSelection(run,root);
-  if(!selection.candidates.length)throw Error('没有蓝队已确认且产物完整的候选');
+  if(!selection.candidates.length)throw Error('没有 POC 已确认且产物完整的候选');
   const inputs=selection.candidates.map(candidate=>{
     const file=path.join(root,'inputs',`${candidate.id}.json`);write(file,originals.get(candidate.id));
     return {...candidate,finding:file};
@@ -40,7 +40,7 @@ export async function runLabRetry(job, concurrency = 10) {
   if(!Number.isInteger(concurrency) || concurrency<1 || concurrency>10)throw Error('并发数必须在 1 到 10 之间');
   const root=path.join(job.workspace,'redteam');
   const selection=read(path.join(root,'selection.json'));
-  if(!selection?.candidates?.length)throw Error('没有可重跑的红队候选');
+  if(!selection?.candidates?.length)throw Error('没有可重跑的 DEEP-POC 候选');
   const summary={stage:'redteam-lab',buildOnly:true,status:'running',selected:selection.candidates.length,processed:0,ready:0,blocked:0,current:'',concurrency,running:[],results:[]};
   const results=new Map(), tasks=selection.candidates.map(candidate=>({...candidate,state:'queued'}));
   const save=()=>{
@@ -55,7 +55,7 @@ export async function runLabRetry(job, concurrency = 10) {
     const lab=path.join(root,'labs',candidate.id);
     fs.mkdirSync(lab,{recursive:true});
     update(candidate,'running');save();
-    console.log(`[红队场景构建] 开始 ${candidate.id}（并发上限 ${concurrency}），仅构建本节点`);
+    console.log(`[DEEP-POC 场景构建] 开始 ${candidate.id}（并发上限 ${concurrency}），仅构建本节点`);
     const args=['scripts/redteam/build_lab.py','--project',job.project,'--finding',candidate.finding,'--source',job.source,'--lab-dir',lab,'--claude-model',job.model,'--build-only','--blue-handoff',candidate.blue_handoff];
     let result;
     try {result=await new Promise((resolve,reject)=>{
@@ -73,7 +73,7 @@ export async function runLabRetry(job, concurrency = 10) {
       error:ready?'':delivery.blocked_reason || delivery.error || `场景构建未通过检查（退出码 ${result.code}）`,
       blocked:delivery.blocked || path.join(lab,'BLOCKED.md'),blockedReason:delivery.blocked_reason || '',missingCapabilities:delivery.missing_capabilities || []};
     results.set(candidate.id,record);Object.assign(candidate,{status:record.status,error:record.error});update(candidate,'completed');save();
-    console.log(`[红队场景构建] ${candidate.id}：${ready?'场景可用':'受阻'}；已结束 ${summary.processed}/${summary.selected}`);
+    console.log(`[DEEP-POC 场景构建] ${candidate.id}：${ready?'场景可用':'受阻'}；已结束 ${summary.processed}/${summary.selected}`);
   }
   let index=0;
   await Promise.all(Array.from({length:Math.min(concurrency,tasks.length)},async()=>{

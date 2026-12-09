@@ -59,7 +59,7 @@ export default function StatsStrip({ stats, projects }) {
           label="待验收"
           value={stats.reviewReady || 0}
           tone="green"
-          hint="必须经过红队捕获随机标记、独立审核通过，并生成图文报告"
+          hint="必须经过 DEEP-POC 捕获随机标记、独立审核通过，并生成图文报告"
         />
         <Metric
           label="目标运行"

@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom';
 import {X,Save,Loader2} from 'lucide-react';
 import {api} from '../api.js';
 
-const ROLES=[['audit','安全审计','负责代码分析与候选问题发现'],['verify','蓝队验证','负责候选问题验证'],['redteam','红队验证','负责隔离环境中的验证执行'],['environment','环境构建','负责依赖检查与环境准备'],['visual','攻击场景设计','负责场景分析与图文报告'],['judge','独立审核','负责审核红队验证证据']];
+const ROLES=[['audit','安全审计','负责代码分析与候选问题发现'],['verify','POC 验证','负责候选问题验证'],['redteam','DEEP-POC 验证','负责隔离环境中的验证执行'],['environment','环境构建','负责依赖检查与环境准备'],['visual','攻击场景设计','负责场景分析与图文报告'],['judge','独立审核','负责审核 DEEP-POC 验证证据']];
 export default function ModelSettings({onClose}) {
   const [models,setModels]=useState(null);
   const [choices,setChoices]=useState([]);

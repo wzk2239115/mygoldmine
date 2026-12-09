@@ -56,7 +56,7 @@ export function verifiedReports(repo,findings) {
   const imageUrl='/api/runs/'+encodeURIComponent(f.project)+'/'+encodeURIComponent(f.runId)+'/nodes/visual/artifacts/'+image.id+'?image=1';
   const md='# '+text(f.title)+'\n\n'+
    '**项目：** '+f.project+' · **编号：** '+f.id+' · **严重度：** '+f.severity+'\n\n'+
-   '蓝队动态验证已确认 · 红队证据已核验 · 独立审核通过\n\n'+
+   'POC 动态验证已确认 · DEEP-POC 证据已核验 · 独立审核通过\n\n'+
    '![文生图模型生成的场景插图]('+imageUrl+')\n\n'+
    '## 影响\n\n'+text(f.impact)+'\n\n## 根因\n\n'+text(f.rootCause)+
    '\n\n## 触发条件\n\n'+text(f.preconditions)+

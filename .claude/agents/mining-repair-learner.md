@@ -1,6 +1,6 @@
 ---
 name: mining-repair-learner
-description: 红蓝验证后的挖掘修复学习节点。使用 mining-repair-learning 技能，把可信经验归纳为共享或仓库专属修复候选，不直接发布。
+description: POC 与 DEEP-POC 验证后的挖掘修复学习节点。使用 mining-repair-learning 技能，把可信经验归纳为共享或仓库专属修复候选，不直接发布。
 model: inherit
 tools: Read, Write, Edit
 ---

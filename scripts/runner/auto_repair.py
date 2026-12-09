@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为宿主机上的红队执行准备受控依赖环境，不修改全局解释器。"""
+"""为宿主机上的 DEEP-POC 执行准备受控依赖环境，不修改全局解释器。"""
 
 import argparse
 import fcntl
@@ -152,7 +152,7 @@ def ensure_runner(python, output, model="", missing=None):
             prompt = (
                 "这是宿主机运行依赖修复。读取运行修复上下文和技能说明，核对故障归属。"
                 "本次仅允许读取并输出诊断；依赖安装和验收由调用方的确定性脚本执行。"
-                "不要构建镜像，不改目标环境，不执行红队，不调用重排命令。"
+                "不要构建镜像，不改目标环境，不执行 DEEP-POC，不调用重排命令。"
                 f"上下文：{work / 'context.json'}"
             )
             rc = command(
@@ -245,7 +245,7 @@ def main():
         return 0
     agent_args = agent_args[1:] if agent_args[:1] == ["--"] else agent_args
     output = Path(args.output)
-    # 只运行固定红队入口；保留第一次启动失败的原始日志，不执行任意外部命令。
+    # 只运行固定 DEEP-POC 入口；保留第一次启动失败的原始日志，不执行任意外部命令。
     argv = [result["python"], str(ROOT / "scripts/redteam/agent.py"), *agent_args]
     rc = command(argv, output / "execution-first.log", 7200)
     log = (output / "execution-first.log").read_text(errors="replace")

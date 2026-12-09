@@ -36,19 +36,19 @@
 | `audit-skill-worker` | 在第 2、3 波按推荐技能和覆盖缺口加载传统分析技能，产出带证据的候选问题和覆盖更新 | 技能名、信任边界或覆盖缺口、项目画像、知识卡 | `.workspace/findings/` 中的候选问题、覆盖记录更新 |
 | `hypothesis-critic` | 合并、去重、挑战证据，校准可达性和严重度 | `infra-*.json`、技能分析结果、知识卡、可选验证报告 | `.workspace/reports/findings.normalized.json`、审阅记录 |
 
-### 红队与裁判
+### DEEP-POC 与裁判
 
 | 代理 | 职责 | 主要输入 | 主要输出 |
 |---|---|---|---|
 | `redteam-lab-builder` | 构建隔离的受害者与攻击者环境，设计只能通过目标漏洞获得的随机标记 | 候选问题、源码、环境清单 | `labs/<project>/<finding-id>/scenario.json`、隔离环境报告或 `BLOCKED.md` |
-| `exploit-judge` | 独立审核红队轨迹和随机标记来源，排除作弊路径 | 轨迹、候选问题、结果、随机标记哈希 | `judge.json` |
+| `exploit-judge` | 独立审核 DEEP-POC 验证轨迹和随机标记来源，排除作弊路径 | 轨迹、候选问题、结果、随机标记哈希 | `judge.json` |
 
 ### 知识、视觉与供应链
 
 | 代理 | 职责 | 主要输入 | 主要输出 |
 |---|---|---|---|
 | `knowledge-scribe` | 把已验证经验写回知识库 | 归一化候选问题、验证报告、本次审计运行的元信息 | `knowledge/cases/`、项目知识卡、误报记录、CVE 卡片 |
-| `mining-repair-learner` | 组合验证经验、作用域、证据和项目知识等技能，生成挖掘修复 | 带证据的种子候选、红蓝经验、相关技能与知识 | `rsi/mining-repairs/agentic/*.md`，不直接发布 |
+| `mining-repair-learner` | 组合验证经验、作用域、证据和项目知识等技能，生成挖掘修复 | 带证据的种子候选、POC 与 DEEP-POC 经验、相关技能与知识 | `rsi/mining-repairs/agentic/*.md`，不直接发布 |
 | `stage-skill-learner` | 综合八阶段反馈并选择目标阶段；需要重写时提交 SkillOpt 请求 | 阶段反馈索引、覆盖记录、复审计划、验证与审核结果 | `rsi/stage-learning-run.json`、`rsi/skillopt-requests/*.json`，不直接发布 |
 | `attack-scene-director` | 把候选问题设计成攻击场景插图；插图不作为证据 | 报告 JSON、视觉模型、可选验证报告 | 场景设计 JSON、绘图提示词、image2 插图 |
 | `diff-auditor` | 审查单次提交的供应链风险；只读证据，不执行仓库代码 | 项目、提交哈希、仓库路径、静态报告 | `llm-audit.json` |
@@ -89,8 +89,8 @@ tools: Read, Grep, Glob, Skill, Write
 - 不写可直接武器化的 exploit，不写反弹 shell、持久化或横向移动代码。
 - 不把静态命中、关键词命中或 image2 插图当成已验证漏洞。
 - 不把 `partial`、`blocked`、`inconclusive` 写成 `ready` 或 `confirmed`。
-- `environment-builder`、`runner-builder`、`verify-agent` 和红队隔离环境需要 Docker 权限，必须在宿主机或专用执行节点运行，不在审计容器内运行。
-- `runner-builder` 只处理审计运行镜像，不接收目标项目依赖缺失或单个红队候选场景失败。
+- `environment-builder`、`runner-builder`、`verify-agent` 和 DEEP-POC 隔离环境需要 Docker 权限，必须在宿主机或专用执行节点运行，不在审计容器内运行。
+- `runner-builder` 只处理审计运行镜像，不接收目标项目依赖缺失或单个 DEEP-POC 候选场景失败。
 - 面向人的标题、摘要、影响和修复建议遵循 `docs/expression-guide.md`。
 
 ## 维护方式

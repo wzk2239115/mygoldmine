@@ -179,7 +179,7 @@ export default function ProjectImport({ onImported }) {
             <header className="project-import-head">
               <div>
                 <h2 id="project-import-title">导入审计项目</h2>
-                <p>导入后立即启动环境构建、安全审计、蓝队验证、红队验证和经验学习。</p>
+                <p>导入后立即启动环境构建、安全审计、POC 验证、DEEP-POC 验证和经验学习。</p>
               </div>
               <button type="button" className="icon-button is-small" aria-label="关闭项目导入" onClick={close}>
                 <X size={16} aria-hidden="true" />

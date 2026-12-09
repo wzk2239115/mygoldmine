@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""调度相互隔离的蓝队候选任务，原子保存进度并回收任务进程组。"""
+"""调度相互隔离的 POC 候选任务，原子保存进度并回收任务进程组。"""
 
 import argparse
 import concurrent.futures

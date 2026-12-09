@@ -73,7 +73,7 @@ function redteamTrace(run, node) {
     }
     if (node === 'redteam-agent' && item.run_dir) {
       const runId = path.basename(item.run_dir) || suffix;
-      traces.push(makeTrace(node, `${runId}-${suffix}`, `红队执行 ${runId}`, path.join(item.run_dir, 'agent.jsonl'), 'execution'));
+      traces.push(makeTrace(node, `${runId}-${suffix}`, `DEEP-POC 执行 ${runId}`, path.join(item.run_dir, 'agent.jsonl'), 'execution'));
     }
     if (node === 'judge' && item.run_dir) {
       const runId = path.basename(item.run_dir) || suffix;
@@ -130,7 +130,7 @@ function originalTraces(run, node) {
       : [];
     return files.map((file) => {
       const finding = file.replace(/\.agent\.log$/, '');
-      return makeTrace(node, finding, `蓝队验证 ${finding}`, path.join(root, file));
+      return makeTrace(node, finding, `POC 验证 ${finding}`, path.join(root, file));
     }).filter(Boolean);
   }
   if(node==='redteam-lab') {

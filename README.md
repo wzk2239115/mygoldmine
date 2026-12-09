@@ -120,21 +120,22 @@ workspace-scanner → project-profiler → memory-safety-analyzer → report-gen
 bash scripts/ui/start.sh
 # http://127.0.0.1:8787
 
-# 可选：启动自动流转（triage -> verify -> reproduce/closed，reproduce -> 红队 -> review）
+# 可选：启动自动流转（triage -> verify -> reproduce/closed，reproduce -> DEEP-POC -> review）
 bash scripts/workflow/flow_worker.sh start
 ```
 
 - 六个阶段：未处理候选 / 分诊 / 待验证 / CVE 跟踪 / 待验收 / 已关闭。
-- 审计运行：首页“正式执行链”固定展示环境构建、安全审计编排、攻击场景设计、蓝队验证、红队场景构建、红队执行、独立审核和经验学习八个节点，分别读取最新一次运行的真实产物，区分已完成、降级、受阻、失败、运行中、未开始和已跳过；项目筛选可切换查看对象。点击任一节点可查看对应的只读执行轨迹，多次调用可按轮次、候选或红队运行选择；原生 Claude 流式日志复用第三方会话界面（`Claude Code`），旧文本日志和红队独立模型循环分别展示文本与结构化轨迹，不混为 Claude 会话。正在执行的一次审计运行（run）会在看板顶部显示实时状态条，打开后也可查看同一执行链，或切换到 CCUI 对话和“智能体拓扑”查看内部并行分派关系。运行视图不会自动重新加载嵌入页面；有新轨迹时只显示“有新内容 · 更新”按钮，避免阅读位置被刷新打断。
+- 两个动态验证阶段：POC 验证用最小脚本在真实入口确认候选问题可触发；DEEP-POC 在隔离环境中执行完整利用并捕获随机标记（flag）。
+- 审计运行：首页“正式执行链”固定展示环境构建、安全审计编排、攻击场景设计、POC 验证、DEEP-POC 场景构建、DEEP-POC 执行、独立审核和经验学习八个节点，分别读取最新一次运行的真实产物，区分已完成、降级、受阻、失败、运行中、未开始和已跳过；项目筛选可切换查看对象。点击任一节点可查看对应的只读执行轨迹，多次调用可按轮次、候选或 DEEP-POC 运行选择；原生 Claude 流式日志复用第三方会话界面（`Claude Code`），旧文本日志和 DEEP-POC 独立模型循环分别展示文本与结构化轨迹，不混为 Claude 会话。正在执行的一次审计运行（run）会在看板顶部显示实时状态条，打开后也可查看同一执行链，或切换到 CCUI 对话和“智能体拓扑”查看内部并行分派关系。运行视图不会自动重新加载嵌入页面；有新轨迹时只显示“有新内容 · 更新”按钮，避免阅读位置被刷新打断。
 - 阶段技能学习：第 08 阶段读取八阶段反馈、覆盖记录、复审计划和验证结果，先归因再选择目标；需要重写时由宿主机调用本地 SkillOpt 核心重写入口生成候选，再由现有评估、发布和回退入口决定是否生效。未配置可信评估套件时只保留候选，不宣称能力已经提高。
 - 卡片：严重度、源码级成立/误报/重复（TP/FP/DUP）、CVE 分级和证据数；点击卡片或使用键盘打开详情，在详情中修改状态与判定。
 - 详情：摘要、证据和智能体输出；可查看原始报告、证据路径和 `claude.rendered.log` 尾部。
 - 筛选：目标、严重度、判定、仅显示 CVE 候选和关键词搜索；默认展示全部候选问题（finding），不再分精选、CVE 和全部三档。
 - 多轮审计发现记录表：`finding_ledger.py` 扫描全部完整有效报告，为每次发现的候选问题保留单独编号，并归并多轮审计中的同一问题；编号相同但含义不同的问题不共用状态，历史报告中独有的问题也会保留，运行中草稿不替代完整报告。
-- 自动流转：`scripts/workflow/flow_worker.py` 读取 `triage` 和 `reproduce` 状态，调用第 4 阶段验证（`verify-agent`）、补充图文报告并执行第 5 阶段红队验证，把真实结果写入 `ui/data/flow-state.json`；`build_state.py` 继续合并发现记录表、验证结果以及 CVE 交接与裁定产物，生成 `ui/data/auto-state.json`。人工状态仍优先，含义有歧义的旧编号不猜测继承。
+- 自动流转：`scripts/workflow/flow_worker.py` 读取 `triage` 和 `reproduce` 状态，调用第 4 阶段验证（`verify-agent`）、补充图文报告并执行第 5 阶段 DEEP-POC 验证，把真实结果写入 `ui/data/flow-state.json`；`build_state.py` 继续合并发现记录表、验证结果以及 CVE 交接与裁定产物，生成 `ui/data/auto-state.json`。人工状态仍优先，含义有歧义的旧编号不猜测继承。
 - 自动分类：按来源哈希（`source_hash`）自动评分和重算，出现新的 `confirmed` 验证结论时可触发已归档项重新评估；未达到通过条件的条目进入未处理候选（`inbox`）并默认隐藏，高危弱指纹不会直接归档。
-- 自动流转默认每轮处理 1 条、最多尝试 1 次；环境缺失、验证结论为 `blocked` 或 `inconclusive`，以及红队未通过时都会保留明确状态，不伪造 `confirmed` 结论。CVE 跟踪仍由人工或 CVE 裁定产物推进。`FLOW_WORKER=1` 才会随看板启动，默认关闭以避免意外消耗模型；缺少环境时可设 `FLOW_BUILD_ENV=1`，让后台处理任务先执行第 0 阶段环境构建。
-- 动态验收：红队捕获的随机标记（flag）必须有真实工具输出形成的证据来源链（provenance），独立审核（judge）按固定结构通过后才具备资格；进入人工待验收还要求图文报告和场景图。
+- 自动流转默认每轮处理 1 条、最多尝试 1 次；环境缺失、验证结论为 `blocked` 或 `inconclusive`，以及 DEEP-POC 未通过时都会保留明确状态，不伪造 `confirmed` 结论。CVE 跟踪仍由人工或 CVE 裁定产物推进。`FLOW_WORKER=1` 才会随看板启动，默认关闭以避免意外消耗模型；缺少环境时可设 `FLOW_BUILD_ENV=1`，让后台处理任务先执行第 0 阶段环境构建。
+- 动态验收：DEEP-POC 捕获的随机标记（flag）必须有真实工具输出形成的证据来源链（provenance），独立审核（judge）按固定结构通过后才具备资格；进入人工待验收还要求图文报告和场景图。
 - 手工状态写入 `ui/data/state.json`，不改原始报告；人工复核种子在 `ui/data/curated.json`，自动路由缓存不提交。
 - 默认只监听 `127.0.0.1`，避免把未修复漏洞细节暴露到网络。
 
@@ -478,7 +479,7 @@ project-profiler --json（轻量画像）
   → 宿主 run.sh：visual_report → verify-agent（Top Critical/High）
   → 宿主 run.sh：redteam batch/judge（仅通过验证的 Top findings）
   → knowledge-scribe（confirmed/rejected 回写 knowledge/）
-  → 第 6 阶段：红蓝经验 → 共享/仓库专属修复候选
+  → 第 6 阶段：POC 与 DEEP-POC 经验 → 共享/仓库专属修复候选
   → 独立前后运行评估 → 发布规则 → 下一次挖掘加载
 ```
 
@@ -519,12 +520,12 @@ python3 -m audit_rsi label-sample --pool rsi/verification-experience.jsonl --out
 # 人工标注后：label-merge → verify-train → verify-shadow / verify-replay
 ```
 
-挖掘修复学习已接入主流程。单项目 `run.sh` 在第 6 阶段通过 `Claude Code` 启动 `mining-repair-learner`，由它组合验证经验分析、作用域判断、证据优先、可达性、误报模式、项目知识和按类别选择的现有分析技能，把修复写成 `rsi/mining-repairs/agentic/*.md`。主流程再把候选写入独立上下文，自动重新执行挖掘、蓝队验证和红队审核，根据真实候选运行决定发布或拒绝。批量 `parallel_mine.sh` 会进一步汇总多个项目，自动选择未参与来源训练的留出项目重跑共享候选。候选运行位于 `rsi/mining-repairs/attempt-runs/`，不会混入正式 `runs/` 历史；无需人工执行离线学习命令。
+挖掘修复学习已接入主流程。单项目 `run.sh` 在第 6 阶段通过 `Claude Code` 启动 `mining-repair-learner`，由它组合验证经验分析、作用域判断、证据优先、可达性、误报模式、项目知识和按类别选择的现有分析技能，把修复写成 `rsi/mining-repairs/agentic/*.md`。主流程再把候选写入独立上下文，自动重新执行挖掘、POC 验证和 DEEP-POC 审核，根据真实候选运行决定发布或拒绝。批量 `parallel_mine.sh` 会进一步汇总多个项目，自动选择未参与来源训练的留出项目重跑共享候选。候选运行位于 `rsi/mining-repairs/attempt-runs/`，不会混入正式 `runs/` 历史；无需人工执行离线学习命令。
 
 共享规则写入 `.claude/skills/rsi-shared-experience/rules/`，至少需要两个可信来源项目和一个未参与训练的留出项目；项目规则写入 `knowledge/project-rules/<project>/`，只对当前项目生效。误报修复必须降低误报率、至少抑制一个既有误报，同时不得丢失正确结论或引入新误报。发布后的规则由下一次挖掘实际加载，每个版本都可回滚。
 
 ```bash
-# 正常主流程自动完成仓库专属候选、隔离重跑、红蓝验证和评估发布
+# 正常主流程自动完成仓库专属候选、隔离重跑、POC 与 DEEP-POC 验证和评估发布
 bash run.sh /path/to/source
 
 # 批量主流程自动完成共享候选的留出项目重跑与评估
@@ -539,7 +540,7 @@ python3 -m audit_rsi mining-repair-rollback --version <mrv_...>
 
 ## 完整流水线：`run.sh`
 
-`run.sh` 现在串起第 0 阶段环境构建、批量审计、图文报告、第 4 阶段候选验证、第 5 阶段红队批量执行与独立审核，以及第 6 阶段候选重跑和挖掘修复发布：
+`run.sh` 现在串起第 0 阶段环境构建、批量审计、图文报告、第 4 阶段候选验证、第 5 阶段 DEEP-POC 批量执行与独立审核，以及第 6 阶段候选重跑和挖掘修复发布：
 
 ```bash
 bash run.sh /path/to/source
@@ -553,8 +554,8 @@ bash run.sh /path/to/source
 | 批量审计 | 在持久沙箱内使用 Claude Code 审计 | `<run>/claude.rendered.log`、`audit-report.md/json`、`<run>.meta/sandbox.json` |
 | 视觉报告 | `visual_report.sh` 生成图文报告与攻击场景图 | `<run>/visual-rendered/report-illustrated.md`、`scene-*.webp`、`visual-summary.json` |
 | 第 4 阶段 | `verify-agent` 为优先检查候选问题编写验证程序（harness），并由隔离的 `run_verify.sh` 执行 | `<run>/verify/agent/summary.md`、`<run>.meta/verify.log` |
-| 第 5 阶段 | 红队 `batch.py` 构建隔离环境、按候选并行运行攻击端，再由独立 `judge.py` 审核 | `<run>/redteam/summary.md`、`<run>.meta/redteam.log` |
-| 第 6 阶段 | `Claude Code` 学习节点组合多个技能生成修复 `Markdown`，`mining-repair-drive` 在独立目录重跑挖掘与红蓝验证；接受项发布并由下一轮加载 | `<run>/rsi/learner.jsonl`、`driver.json`、`rsi/mining-repairs/agentic/` |
+| 第 5 阶段 | DEEP-POC `batch.py` 构建隔离环境、按候选并行运行攻击端，再由独立 `judge.py` 审核 | `<run>/redteam/summary.md`、`<run>.meta/redteam.log` |
+| 第 6 阶段 | `Claude Code` 学习节点组合多个技能生成修复 `Markdown`，`mining-repair-drive` 在独立目录重跑挖掘与 POC 与 DEEP-POC 验证；接受项发布并由下一轮加载 | `<run>/rsi/learner.jsonl`、`driver.json`、`rsi/mining-repairs/agentic/` |
 
 批量审计后可以继续进入同一 `/workspace/repo` 调试和验证，不必重新搭环境：
 
@@ -572,13 +573,13 @@ bash run.sh --verify-only <run>
 ```bash
 bash run.sh <source> --skip-env --skip-verify --skip-visual --skip-redteam --skip-mining-repair  # 只进行批量审计
 bash run.sh <source> --mine-only                # 等价于上面
-bash run.sh <source> --skip-mining-repair       # 完成红蓝验证，但跳过经验与修复候选生成
+bash run.sh <source> --skip-mining-repair       # 完成 POC 与 DEEP-POC 验证，但跳过经验与修复候选生成
 bash run.sh <source> --env-mode full --timeout 86400
 bash run.sh <source> --env-agent on --env-agent-rounds 2 --env-agent-timeout 2400
 bash run.sh <source> --env-agent off          # 明确关闭智能体，只运行确定性备用方案
 bash run.sh <source> --verify-max 10 --verify-severity critical,high
-bash run.sh <source> --skip-visual              # 跳过图文，仍执行候选验证与红队
-bash run.sh <source> --skip-redteam             # 跳过红队批量执行与独立审核
+bash run.sh <source> --skip-visual              # 跳过图文，仍执行候选验证与 DEEP-POC
+bash run.sh <source> --skip-redteam             # 跳过 DEEP-POC 批量执行与独立审核
 bash run.sh <source> --visual-max 8 --redteam-max 8
 bash run.sh --status <run_dir>                  # 同时显示 env_status / visual_status / verify_agent_status / redteam_status / review_ready
 bash run.sh --stop   <run_dir>                  # 停止审计与验证容器
@@ -642,9 +643,9 @@ bash scripts/verify/phase4_verify_agent.sh \
 输出四种验证结论：`confirmed`、`rejected`、`inconclusive` 和 `blocked`。默认使用 `--network none`、非 root 用户、
 `cap-drop`、内存、CPU 和超时限制，不挂载 Docker 套接字；无法产出有效报告时记录 `blocked`，不伪造 `confirmed` 结论。
 
-## 第 5 阶段：红队批量执行与独立审核
+## 第 5 阶段：DEEP-POC 批量执行与独立审核
 
-图文报告之后，`run.sh` 默认把当前审计运行中的严重或高危候选问题送入红队：
+图文报告之后，`run.sh` 默认把当前审计运行中的严重或高危候选问题送入 DEEP-POC：
 
 ```bash
 bash scripts/redteam/phase5_redteam.sh \
@@ -743,7 +744,7 @@ MIT
 
 ### 中断项目的恢复与报告兼容
 
-工作流接受 `findings` 或 `vulnerabilities` 候选数组，两个数组同时存在时必须一致，条目必须为对象。蓝队交付检查对报告项目标识仅忽略大小写，仍拒绝其他项目；运行标识、报告哈希和证据来源检查保持有效。
+工作流接受 `findings` 或 `vulnerabilities` 候选数组，两个数组同时存在时必须一致，条目必须为对象。POC 交付检查对报告项目标识仅忽略大小写，仍拒绝其他项目；运行标识、报告哈希和证据来源检查保持有效。
 
 使用 `node ui/server/claude-workflows.mjs --resume <state.json>` 可恢复已失败或已停止且没有活动任务的工作流。恢复前重新校验所有已成功交付的产物，取得项目锁，并将原状态与失败任务存入 `recovery-history`；从首个未交付节点继续，不清除失败证据。若上游产物改变，拒绝恢复。环境安装模式 `none` 不再安装 Rust、Go、Java 或原生编译工具链；缺少项目依赖仍须记录为能力限制。
 
@@ -757,7 +758,7 @@ MIT
 
 原生工作流的候选报告以 02 安全审计编排的成功交付回执及报告文件哈希为录入依据；后续阶段仍在运行、降级或失败，不会隐藏已验收报告。没有对应回执、报告哈希变化或草稿仍拒绝录入。02、04、06、07、08 交付后重新汇总候选，更新失败保留日志并停止后续调度，不静默显示旧统计。旧流程保留原有完整报告检查。
 
-候选汇总按运行编号读取最近蓝队、红队与独立审核批次，验证批次项目、冻结报告内容和上游摘要；最新批次未结束或输入过期时不回退旧结论。红队捕获须重算工具输出来源链，独立审核通过须与当前红队证据匹配。每条候选通过 stageResults 分别保留三阶段状态、原因和结果路径，并在候选详情显示；未进入、待定、受阻与尚未执行不等同失败或通过。人工处置优先级不变，审核通过也不自动视为满足图文验收条件。
+候选汇总按运行编号读取最近 POC、DEEP-POC 与独立审核批次，验证批次项目、冻结报告内容和上游摘要；最新批次未结束或输入过期时不回退旧结论。DEEP-POC 捕获须重算工具输出来源链，独立审核通过须与当前 DEEP-POC 证据匹配。每条候选通过 stageResults 分别保留三阶段状态、原因和结果路径，并在候选详情显示；未进入、待定、受阻与尚未执行不等同失败或通过。人工处置优先级不变，审核通过也不自动视为满足图文验收条件。
 
 ### 安装测试依赖
 

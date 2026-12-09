@@ -47,23 +47,23 @@ usage() {
   --verify-parallel N 保留兼容：验证智能体当前串行执行
   --verify-agent-timeout SEC  每条候选问题的验证智能体超时（默认 900 秒）
   --env-model MODEL           环境构建模型（默认同审计）
-  --visual-model MODEL        场景设计模型（默认同蓝队）
-  --judge-model MODEL         独立审核模型（默认同蓝队）
+  --visual-model MODEL        场景设计模型（默认同 POC）
+  --judge-model MODEL         独立审核模型（默认同 POC）
   --verify-model MODEL        验证智能体模型（默认同 --model）
   --skip-visual       跳过图文报告和攻击场景图生成
   --visual-max N      最多生成多少张攻击场景图（默认 5）
   --visual-timeout SEC      单张图片超时（默认 300 秒）
   --visual-agent-timeout SEC 智能体辅助场景生成超时（默认 900 秒）
-  --skip-redteam      跳过第 5 阶段红队验证和独立审核
+  --skip-redteam      跳过第 5 阶段 DEEP-POC 验证和独立审核
   --redteam-max N     兼容单批上限参数；无人值守模式会传递全部已确认候选
-  --redteam-model M   红队攻击模型（默认同审计）
-  --redteam-base-url URL    红队模型服务
-  --redteam-api-key KEY     红队模型密钥
+  --redteam-model M   DEEP-POC 攻击模型（默认同审计）
+  --redteam-base-url URL    DEEP-POC 模型服务
+  --redteam-api-key KEY     DEEP-POC 模型密钥
   --redteam-build-timeout SEC  隔离验证环境构建超时（默认 1260 秒）
-  --redteam-agent-timeout SEC  红队智能体超时（默认 900 秒）
+  --redteam-agent-timeout SEC  DEEP-POC 智能体超时（默认 900 秒）
   --redteam-judge-timeout SEC  独立审核超时（默认 360 秒）
   --skip-mining-repair 跳过第 6 阶段经验、候选重跑、评估和发布
-  --mine-only         只进行批量审计，跳过环境、验证、红队和学习阶段
+  --mine-only         只进行批量审计，跳过环境、验证、DEEP-POC 和学习阶段
   --verify-only DIR
                   对已有基线产物执行第 4 阶段验证和第 6 阶段学习，不重新执行基线审计
   -h, --help          显示帮助
@@ -233,7 +233,7 @@ if [ "$MODE" = "verify" ]; then
         python3 "$REPO_ROOT/scripts/workflow/build_state.py" || true
     fi
     if [ "$SKIP_MINING_REPAIR" -eq 0 ] && [ -f "$REPO_ROOT/scripts/rsi/post_validation.sh" ]; then
-        log "第 6 阶段：构建红蓝经验并生成挖掘修复候选..."
+        log "第 6 阶段：构建 POC 与 DEEP-POC 经验并生成挖掘修复候选..."
         bash "$REPO_ROOT/scripts/rsi/post_validation.sh" \
             --project "$PROJECT" --run-dir "$RUN_DIR"
         LRC=$?
@@ -617,7 +617,7 @@ PYRECOVERY
     fi
 
     if [ "$SKIP_REDTEAM" -eq 0 ] && [ -n "$ENV_IMAGE" ] && [ "$REPORTS_COMPLETE" -eq 1 ] && [ "$ENV_STATUS" != "blocked" ]; then
-        log "第 5 阶段：红队批量验证与独立审核（自动传递全部蓝队确认候选，模型 $REDTEAM_MODEL）..."
+        log "第 5 阶段：DEEP-POC 批量验证与独立审核（自动传递全部 POC 确认候选，模型 $REDTEAM_MODEL）..."
         set_stage redteam-lab
         PIPELINE_STAGE_FILE="$META/pipeline-stage.json" bash "$REPO_ROOT/scripts/redteam/phase5_redteam.sh" \
             --project "$PROJECT" --run-dir "$RUN_DIR" \
@@ -657,7 +657,7 @@ PYRECOVERY
     fi
 
     if [ "$SKIP_MINING_REPAIR" -eq 0 ] && [ "$REPORTS_COMPLETE" -eq 1 ] && [ -f "$REPO_ROOT/scripts/rsi/post_validation.sh" ]; then
-        log "第 6 阶段：构建红蓝经验并生成挖掘修复候选..."
+        log "第 6 阶段：构建 POC 与 DEEP-POC 经验并生成挖掘修复候选..."
         set_stage learner
         bash "$REPO_ROOT/scripts/rsi/post_validation.sh" \
             --project "$PROJECT" --run-dir "$RUN_DIR" > "$META/mining-repair.log" 2>&1
@@ -681,7 +681,7 @@ PYRECOVERY
                     log "仓库专属修复评估完成：结果见 $RUN_DIR/rsi/driver.json"
                 fi
             else
-                log "候选重跑跳过：红蓝验证或环境不可用，候选保持未发布"
+                log "候选重跑跳过：POC 与 DEEP-POC 验证或环境不可用，候选保持未发布"
             fi
             log "第 6 阶段完成：候选、评估与已加载规则见 $RUN_DIR/rsi/"
         fi
@@ -785,11 +785,11 @@ cat <<EOF
   容器：      $(cat "$META/container.name" 2>/dev/null || echo 等待中)
   监督进程：  $SPID
   执行器：    $MINER
-  流程：      第 0 阶段环境构建 -> 批量审计 -> 图文报告 -> 第 4 阶段验证 -> 第 5 阶段红队验证
+  流程：      第 0 阶段环境构建 -> 批量审计 -> 图文报告 -> 第 4 阶段验证 -> 第 5 阶段 DEEP-POC 验证
   环境模式：  $ENV_MODE（跳过=$SKIP_ENV）  智能体模式：$ENV_AGENT（轮数=$ENV_AGENT_ROUNDS）
   图文报告：  最多 $SCENE_MAX 张场景图（跳过=$SKIP_VISUAL）
   候选验证：  严重度 $VERIFY_SEVERITY，自动排空全部候选（跳过=$SKIP_VERIFY）
-  红队验证：  自动传递全部蓝队确认候选，模型 $REDTEAM_MODEL（跳过=$SKIP_REDTEAM）
+  DEEP-POC 验证：  自动传递全部 POC 确认候选，模型 $REDTEAM_MODEL（跳过=$SKIP_REDTEAM）
 EOF
 
 if ! kill -0 "$SPID" 2>/dev/null; then

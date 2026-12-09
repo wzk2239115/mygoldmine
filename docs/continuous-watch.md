@@ -115,5 +115,5 @@ watch poll -> 高风险提交 -> queue -> dispatch -> run.sh 深度审计
 不移动用户现有分支；分支名通过 `TARGET_BRANCH` 写入 `run-meta.json`。没有新提交时只轮询，
 不会因为队列为空而退出。
 
-`watch` 负责发现变化并排序，`run.sh` 负责深度审计，候选验证、红队和独立审核
+`watch` 负责发现变化并排序，`run.sh` 负责深度审计，候选验证、DEEP-POC 和独立审核
 负责核实证据。三者不混用结论。

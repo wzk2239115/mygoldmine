@@ -40,12 +40,12 @@ def accepted_submissions(stage, root, minimum=1, allow_partial=False):
         batch = json.loads(summary.read_text(encoding='utf-8'))
         rows = batch.get('findings')
         if not isinstance(rows, list):
-            raise ValueError('蓝队批次缺少候选结果数组')
+            raise ValueError('POC 验证批次缺少候选结果数组')
         ids = [row.get('finding_id') for row in rows]
         if any(not isinstance(sid, str) or not sid or sid in {'.', '..'} or
                any(c not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-' for c in sid)
                for sid in ids) or len(ids) != len(set(ids)):
-            raise ValueError('蓝队批次候选编号无效或重复')
+            raise ValueError('POC 验证批次候选编号无效或重复')
         receipt_roots = [summary.parent / sid for sid in ids]
     for directory, names, files in (
         item for receipt_root in receipt_roots
@@ -237,11 +237,11 @@ def submit(stage, root, arguments, task=None):
                 package[str(file)] = file.read_bytes()
         elif stage=='redteam-lab':
             if artifact.suffix.lower() in {'.md','.markdown'}:
-                raise ValueError('红队场景阶段受阻时请提交结构化受阻文件，不要提交说明文档')
+                raise ValueError('DEEP-POC 场景阶段受阻时请提交结构化受阻文件，不要提交说明文档')
             try:
                 d=json.loads(data)
             except ValueError as exc:
-                raise ValueError('红队场景交付必须是 JSON 对象；受阻时请提交结构化受阻文件') from exc
+                raise ValueError('DEEP-POC 场景交付必须是 JSON 对象；受阻时请提交结构化受阻文件') from exc
             if not isinstance(d,dict): raise ValueError('交付文件必须是 JSON 对象')
             sys.path.insert(0,str(ROOT/'scripts/redteam'))
             from contracts import validate_blocked, validate_scenario
@@ -312,7 +312,7 @@ def submit(stage, root, arguments, task=None):
                 sys.path.insert(0,str(ROOT/'scripts/redteam'))
                 validate_identity(d, task)
                 if d.get('status') not in ('flag_captured','not_captured','blocked','model_timeout','agent_error','agent_timeout'):
-                    raise ValueError('红队结果结论无效')
+                    raise ValueError('DEEP-POC 结果结论无效')
                 actual_file=root/'result.json'
                 actual_document=None
                 if actual_file.is_file():
@@ -326,12 +326,12 @@ def submit(stage, root, arguments, task=None):
                 if d.get('status')=='flag_captured':
                     from contracts import recompute_flag_provenance
                     if not actual_document or not isinstance(actual_document.get('result'),dict):
-                        raise ValueError('红队成功结论缺少正式执行器结果文档')
+                        raise ValueError('DEEP-POC 成功结论缺少正式执行器结果文档')
                     if d.get('flag_provenance')!=actual.get('flag_provenance'):
                         raise ValueError('提交的证据来源与执行器结果不一致')
                     recompute_flag_provenance(root,actual_document)
                     if d.get('captured') is not True:
-                        raise ValueError('红队成功结论缺少匹配工具证据来源')
+                        raise ValueError('DEEP-POC 成功结论缺少匹配工具证据来源')
             elif stage=='judge':
                 sys.path.insert(0,str(ROOT/'scripts/redteam'))
                 from contracts import validate_verdict

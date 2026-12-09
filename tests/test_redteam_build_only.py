@@ -28,7 +28,7 @@ def test_build_only_keeps_contract_and_passes_stop_boundary_to_skill(tmp_path, m
 
     def invoke(command, **kwargs):
         assert command[command.index('--agent') + 1] == 'redteam-lab-builder'
-        assert '不要运行红队 agent.py 或 judge.py' in command[-1]
+        assert '不要运行 DEEP-POC agent.py 或 judge.py' in command[-1]
         assert '指定的 lab_dir' in command[-1]
         task = json.loads((lab / 'lab-task.json').read_text())
         assert task['build_only'] is True

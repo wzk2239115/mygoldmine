@@ -12,7 +12,7 @@ function write(file, content) {
 
 const claude = `${JSON.stringify({ type: 'system', subtype: 'init', session_id: 'session-1' })}\n${JSON.stringify({ type: 'assistant', message: { content: [] } })}\n`;
 
-test('节点轨迹按真实调用定位并区分 Claude、文本和红队执行', (t) => {
+test('节点轨迹按真实调用定位并区分 Claude、文本和 DEEP-POC 执行', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-traces-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const runDir = path.join(root, 'run-1');

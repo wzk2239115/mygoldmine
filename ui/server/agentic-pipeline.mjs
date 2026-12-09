@@ -150,7 +150,7 @@ function visualNode(run, summary) {
 }
 
 function verifyNode(run, summary) {
-  const title = '蓝队验证';
+  const title = 'POC 验证';
   const agent = 'verify-agent';
   const artifact = summary ? path.join(run.runDir, 'verify/agent/summary.json') : '';
   if (summary) {
@@ -167,7 +167,7 @@ function verifyNode(run, summary) {
   if (state === 'completed') return makeNode('verify', title, agent, 'completed', '验证阶段已完成');
   if (state === 'failed') return makeNode('verify', title, agent, 'failed', '验证智能体或执行器失败');
   if (state === 'blocked') return makeNode('verify', title, agent, 'blocked', '环境不可用，验证未启动');
-  if (state === 'skipped') return makeNode('verify', title, agent, 'skipped', '本次运行已跳过蓝队验证');
+  if (state === 'skipped') return makeNode('verify', title, agent, 'skipped', '本次运行已跳过 POC 验证');
   if (run.isLive && run.visualStatus === 'ready') return makeNode('verify', title, agent, 'running', '正在验证候选问题');
   return makeNode('verify', title, agent, 'pending', '等待候选问题和可用环境');
 }
@@ -203,7 +203,7 @@ function redteamNodes(run, summary) {
   const buildFailed = results.filter((item) => item.status === 'build_failed' || !item.scenario || (Number(item.builder_returncode) || 0) !== 0);
   const labsReady = results.filter((item) => item.scenario && !buildFailed.includes(item));
   let labStatus = 'pending';
-  let labDetail = '等待蓝队验证结果';
+  let labDetail = '等待 POC 验证结果';
   if (results.length) {
     labDetail = `${labsReady.length}/${results.length} 个隔离场景可用`;
     labStatus = buildFailed.length === results.length ? 'blocked' : buildFailed.length ? 'degraded' : 'completed';
@@ -215,16 +215,16 @@ function redteamNodes(run, summary) {
     labDetail = summary.blue_gate.reason;
   } else if (run.redteamStatus === 'blocked') {
     labStatus = 'blocked';
-    labDetail = '环境不可用，红队场景构建未启动';
+    labDetail = '环境不可用，DEEP-POC 场景构建未启动';
   } else if (run.redteamStatus === 'failed') {
     labStatus = 'failed';
-    labDetail = '红队阶段失败，未生成场景汇总';
+    labDetail = 'DEEP-POC 阶段失败，未生成场景汇总';
   } else if (run.redteamStatus === 'skipped') {
     labStatus = 'skipped';
-    labDetail = '本次运行已跳过红队验证';
+    labDetail = '本次运行已跳过 DEEP-POC 验证';
   } else if (run.redteamStatus === 'no_findings') {
     labStatus = 'skipped';
-    labDetail = '没有需要构建的红队场景';
+    labDetail = '没有需要构建的 DEEP-POC 场景';
   } else if (run.isLive && run.verifyAgentStatus === 'completed') {
     labStatus = 'running';
     labDetail = '正在构建隔离验证场景';
@@ -236,7 +236,7 @@ function redteamNodes(run, summary) {
   let executionStatus = 'pending';
   let executionDetail = '等待可用隔离场景';
   if (executed.length) {
-    executionDetail = `${executed.length}/${results.length} 个红队执行已结束`;
+    executionDetail = `${executed.length}/${results.length} 个 DEEP-POC 执行已结束`;
     executionStatus = executionSucceeded.length && executionFailed.length
       ? 'degraded'
       : executionSucceeded.length ? 'completed' : 'failed';
@@ -251,14 +251,14 @@ function redteamNodes(run, summary) {
 
   if(results.length && results.every(item=>item.status==='blocked_harness_dependency')) {
     executionStatus='blocked';
-    executionDetail='运行依赖修复未通过，红队执行受阻';
+    executionDetail='运行依赖修复未通过，DEEP-POC 执行受阻';
   }
 
   const judged = results.filter((item) => item.judge_returncode !== undefined && item.judge_returncode !== null);
   const approved = results.filter((item) => item.status === 'judge_approved');
   const judgeFailed = judged.filter((item) => Number(item.judge_returncode) === 124 || item.status === 'judge_timeout');
   let judgeStatus = 'pending';
-  let judgeDetail = '等待红队执行轨迹';
+  let judgeDetail = '等待 DEEP-POC 执行轨迹';
   if (judged.length) {
     judgeStatus = judgeFailed.length === judged.length ? 'failed' : judgeFailed.length ? 'degraded' : 'completed';
     judgeDetail = `独立审核已完成 · 通过 ${approved.length}/${judged.length}`;
@@ -272,8 +272,8 @@ function redteamNodes(run, summary) {
 
   const artifact = summary ? path.join(run.runDir, 'redteam/summary.json') : '';
   return [
-    makeNode('redteam-lab', '红队场景构建', 'redteam-lab-builder', labStatus, labDetail, artifact),
-    makeNode('redteam-agent', '红队执行', 'scripts/redteam/agent.py', executionStatus, executionDetail, artifact),
+    makeNode('redteam-lab', 'DEEP-POC 场景构建', 'redteam-lab-builder', labStatus, labDetail, artifact),
+    makeNode('redteam-agent', 'DEEP-POC 执行', 'scripts/redteam/agent.py', executionStatus, executionDetail, artifact),
     makeNode('judge', '独立审核', 'exploit-judge', judgeStatus, judgeDetail, artifact)
   ];
 }
@@ -297,7 +297,7 @@ function learnerNode(run, postValidation, learnerLog, driver, stageRun) {
   if (learnerLog) {
     return makeNode('learner', title, agent, run.isLive ? 'running' : 'failed', (run.isLive ? '正在生成挖掘修复候选' : '学习日志存在，但没有完成记录') + skilloptDetail, path.join(run.runDir, 'rsi/learner.jsonl'));
   }
-  return makeNode('learner', title, agent, 'pending', '等待红蓝验证经验' + skilloptDetail);
+  return makeNode('learner', title, agent, 'pending', '等待 POC 与 DEEP-POC 验证经验' + skilloptDetail);
 }
 
 export function buildAgenticPipeline(run) {
@@ -347,7 +347,7 @@ export function buildAgenticPipeline(run) {
     const descriptions = {
       environment: '正在构建环境并准备源码', orchestrator: '正在执行安全审计',
       visual: '正在生成攻击场景', verify: '正在验证候选问题',
-      'redteam-lab': '正在构建红队场景', 'redteam-agent': '正在执行红队验证',
+      'redteam-lab': '正在构建 DEEP-POC 场景', 'redteam-agent': '正在执行 DEEP-POC 验证',
       judge: '正在独立审核', learner: '正在处理审计经验'
     };
     nodes.forEach((node, index) => {
@@ -362,7 +362,7 @@ export function buildAgenticPipeline(run) {
         node.detail = `审计报告已生成 · ${Array.isArray(report.findings) ? report.findings.length : 0} 条候选`;
       } else if (['redteam-lab', 'redteam-agent', 'judge'].includes(node.id) && !redteam && activeIndex >= 4 && activeIndex <= 6) {
         node.status = 'pending';
-        node.detail = '红队批次处理中，等待最终汇总';
+        node.detail = 'DEEP-POC 验证批次处理中，等待最终汇总';
       } else if (node.status === 'running') {
         node.status = 'pending';
         node.detail = '本阶段已结束，等待结果记录';
@@ -433,7 +433,7 @@ export function buildAgenticPipeline(run) {
     }
     if(node.id==='redteam-agent' && latest) {
       const progress=readJson(path.join(latest.workspace,'redteam/summary.json'));
-      if(progress)node.detail=`红队执行 ${progress.processed}/${progress.selected} 已结束 · 捕获 ${progress.captured}${progress.blocked ? ` · 受阻 ${progress.blocked}` : ''}${progress.running ? ` · 执行中 ${progress.running.length}` : ''}`;
+      if(progress)node.detail=`DEEP-POC 执行 ${progress.processed}/${progress.selected} 已结束 · 捕获 ${progress.captured}${progress.blocked ? ` · 受阻 ${progress.blocked}` : ''}${progress.running ? ` · 执行中 ${progress.running.length}` : ''}`;
     }
     if(node.id==='redteam-agent' && node.execution?.tasks.some(task=>task.label==='正在修复运行依赖')) {
       node.detail+=' · 正在修复运行依赖';

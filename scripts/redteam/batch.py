@@ -155,7 +155,7 @@ def build_parallel(candidates, ledger, snapshot, batch_dir, args):
             if snapshot is not None:
                 context = validate_packet(candidate.get('blue_handoff', ''), item.get('raw') or {}, project)
                 if context.get('run_id') != candidate.get('run_id') or context.get('report_sha256') != snapshot['sha256']:
-                    raise ValueError('蓝队交付不属于本轮审计报告')
+                    raise ValueError('POC 交付不属于本轮审计报告')
             preferred = scenario_path(ROOT, project, identifier)
             finding = dict(item.get("raw") or {})
             if snapshot is None:
@@ -419,7 +419,7 @@ def main():
                 try:
                     context = validate_packet(candidate.get('blue_handoff', ''), item.get('raw') or {}, project)
                     if context.get('run_id') != candidate.get('run_id') or context.get('report_sha256') != snapshot['sha256']:
-                        raise ValueError('蓝队交付不属于本轮审计报告')
+                        raise ValueError('POC 交付不属于本轮审计报告')
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     entry.update({'status': 'blocked_blue_handoff', 'error': str(exc)})
                     summary.append(entry)
@@ -544,7 +544,7 @@ def main():
                 run_agent_job(job)
             except Exception as exc:
                 job["entry"].update({"status": "agent_error", "agent_returncode": 1,
-                                     "error": f"红队工作项异常：{type(exc).__name__}: {exc}"})
+                                     "error": f"DEEP-POC 工作项异常：{type(exc).__name__}: {exc}"})
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.agent_jobs) as pool:
             list(pool.map(safe_agent_job, execution_jobs))

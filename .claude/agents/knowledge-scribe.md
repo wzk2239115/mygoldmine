@@ -25,7 +25,7 @@ tools: Read, Write, Edit, Bash
    - `confirmed` → 写 `knowledge/cases/<project>/<date>-<id>.md`
    - `rejected` → 追加到 `knowledge/false-positives/README.md`，并写案例（verdict=rejected）
    - `inconclusive/blocked` → 写案例，注明缺什么环境/信息
-   - 红队捕获随机标记且独立审核通过可作为运行时确认依据；未捕获、环境受阻或审核未通过不能自动写成误报。
+   - DEEP-POC 捕获随机标记且独立审核通过可作为运行时确认依据；未捕获、环境受阻或审核未通过不能自动写成误报。
 2. 案例内容：
    - 验证结论、严重度、可达性、相关文件、根因、触发方式、证据、验证过程和误报说明
 3. 更新项目知识卡：

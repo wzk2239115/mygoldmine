@@ -110,7 +110,7 @@ backups/
 # 阶段技能运行数据与独立评估产物
 rsi/stage-skills/
 
-# 红队实验产物
+# DEEP-POC 实验产物
 labs/*
 !labs/README.md
 !labs/demo/

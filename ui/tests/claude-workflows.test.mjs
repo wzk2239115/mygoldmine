@@ -160,7 +160,7 @@ test('虚拟环境交付为可核验快照，普通悬空链接仍拒绝',t=>{
 });
 
 
-test('第三阶段零图片降级交付后下一步仍为蓝队验证',async t=>{
+test('第三阶段零图片降级交付后下一步仍为 POC 验证',async t=>{
  const {file,runDir,project}=fixture(t),state=JSON.parse(fs.readFileSync(file));
  fs.writeFileSync(path.join(runDir,'audit-report.json'),JSON.stringify({project,findings:[]}));
  const root=path.join(runDir+'.meta/node-retries/visual/zero-images'),workspace=path.join(root,'output');

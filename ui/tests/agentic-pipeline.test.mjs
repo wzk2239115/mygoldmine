@@ -77,7 +77,7 @@ test('八节点区分真实完成、备用方案降级、受阻和未开始', (t
   assert.match(result.nodes[1].detail, /14 条候选/);
 });
 
-test('红队场景、执行和独立审核分别使用真实结果', (t) => {
+test('DEEP-POC 场景、执行和独立审核分别使用真实结果', (t) => {
   const { runDir, run } = fixture(t);
   Object.assign(run, { state: 'completed', isLive: false, hasReport: true, reportsComplete: true });
   writeJson(path.join(runDir, 'redteam/summary.json'), {
@@ -93,7 +93,7 @@ test('红队场景、执行和独立审核分别使用真实结果', (t) => {
   assert.equal(nodes['redteam-lab'].status, 'degraded');
   assert.match(nodes['redteam-lab'].detail, /2\/3 个隔离场景可用/);
   assert.equal(nodes['redteam-agent'].status, 'degraded');
-  assert.match(nodes['redteam-agent'].detail, /2\/3 个红队执行已结束/);
+  assert.match(nodes['redteam-agent'].detail, /2\/3 个 DEEP-POC 执行已结束/);
   assert.match(nodes['redteam-agent'].detail, /1 个失败/);
   assert.equal(nodes.judge.status, 'completed');
   assert.match(nodes.judge.detail, /通过 1\/1/);
@@ -178,7 +178,7 @@ test('审计阶段中断保留环境完成结果，后续不再显示等待', (t
   assert.ok(result.nodes.slice(2).every(n=>n.status==='not_started'));
 });
 
-test('蓝队汇总存在也按受阻结果展示，红队缺少场景不算完成', (t) => {
+test('POC 汇总存在也按受阻结果展示，DEEP-POC 缺少场景不算完成', (t) => {
   const { runDir, run } = fixture(t);
   Object.assign(run, { state: 'success', isLive: false });
   writeJson(path.join(runDir, 'verify/agent/summary.json'), {
@@ -256,7 +256,7 @@ test('旧运行只读取仍与本次环境绑定的清单，拒绝后来更新�
 });
 
 
-test('蓝队最新批次候选数与日志数分开，部分受阻保留原因并明确重跑支持范围', t=>{
+test('POC 最新批次候选数与日志数分开，部分受阻保留原因并明确重跑支持范围', t=>{
  const {runDir,run}=fixture(t);
  const root=`${runDir}.meta/node-retries/verify/latest`, workspace=path.join(root,'output');
  writeJson(path.join(root,'attempt.json'),{id:'latest',workspace,root,status:'completed',resultStatus:'degraded',startedAt:'2026-11-04T01:00:00Z',recovery:{kind:'aggregation-only'}});

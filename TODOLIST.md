@@ -286,7 +286,7 @@ logs/                       编排器与 ralph 日志（gitignore）
 
 - 目标：不让 956 条原始 finding 平铺给人工；自动评分/去噪，只把精品 case 送到人工验收。
 - 产物：`scripts/workflow/build_state.py` 的 score/review 队列、UI “原始池隐藏 / 待验收”过滤、`attack-scene-director` 图文 case。
-- 验收：原始池默认隐藏；必须经过红队捕获 flag、judge 审核通过并生成图文报告，才进入待验收；人工只打开待验收队列。
+- 验收：原始池默认隐藏；必须经过 DEEP-POC 捕获随机标记、独立审核通过并生成图文报告，才进入待验收；人工只打开待验收队列。
 - 状态：[x]
 
 ### T32 自动精炼 worker 与 RSI 轨迹
@@ -305,14 +305,14 @@ logs/                       编排器与 ralph 日志（gitignore）
 
 ### T34 Flag-based 动态验收
 
-- 目标：在隔离 lab 里让红队 agent 实际拿到 flag，再由独立 judge 审核轨迹。
+- 目标：在隔离环境里让 DEEP-POC 智能体实际拿到随机标记，再由独立审核核验轨迹。
 - 产物：`scripts/redteam/lab.py`、`agent.py`、`judge.py`、`exploit-judge` agent、`labs/demo`。
-- 验收：攻击者容器无 host/flag 挂载；flag 随机；红队可 agentic 执行 shell；judge 可拒绝作弊轨迹；approved 写入 RSI 轨迹。
+- 验收：攻击者容器不挂载宿主机目录和随机标记；随机标记不可预测；DEEP-POC 可由智能体执行命令行；独立审核可拒绝作弊轨迹；审核通过的记录写入 RSI 轨迹。
 - 状态：[x]
 
 ### T35 系统架构说明
 
-- 目标：给开发者一份从挖掘、精炼、verify、红队 lab、judge、review、RSI 的完整架构说明。
+- 目标：给开发者一份从批量审计、自动分类、POC 验证、DEEP-POC 隔离环境验证、独立审核、人工验收到 RSI 的完整架构说明。
 - 产物：`docs/system-architecture.md`、`docs/redteam-candidates.json`、`scripts/redteam/batch.py`。
 - 验收：组件边界、状态优先级、lab 不变量、judge 契约、运行手册和失败模式完整。
 - 状态：[x]
@@ -327,8 +327,8 @@ logs/                       编排器与 ralph 日志（gitignore）
 ### T37 系统架构开发者页面
 
 - 目标：把架构说明做成看板内的可视化页面，而不是只放在 md。
-- 产物：`ui/src/components/ArchitectureView.jsx`、轨道“系统架构”入口、流水线/组件/状态/红队/RSI 图。
-- 验收：页面可滚动、桌面和移动端无横向溢出，红队隔离与 review 门槛一眼可懂。
+- 产物：`ui/src/components/ArchitectureView.jsx`、轨道“系统架构”入口、流水线/组件/状态/DEEP-POC/RSI 图。
+- 验收：页面可滚动、桌面和移动端无横向溢出，DEEP-POC 隔离与人工验收条件一眼可懂。
 - 状态：[x]
 
 ## 初判差距假设（待 T01-T03 用证据确认，不得直接当结论）

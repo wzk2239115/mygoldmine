@@ -25,7 +25,7 @@ description: 为已有代码区域安排有理由的复审。用于源码、调�
 - `.workspace/findings/hypotheses/`
 - `.workspace/reports/findings.normalized.json`（如果已生成）
 - 当前技能版本：各技能 `SKILL.md` 的 SHA-256
-- 可选验证报告、红队结果、本轮新知识卡或误报排除条件
+- 可选验证报告、DEEP-POC 结果、本轮新知识卡或误报排除条件
 
 ## 复审条件
 

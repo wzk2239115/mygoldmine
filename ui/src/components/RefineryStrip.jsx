@@ -34,9 +34,9 @@ export default function RefineryStrip({ stats, stageStats = stats, activeStage, 
   const stages = [
     { id: 'raw', icon: Boxes, label: '未处理候选', value: raw, hint: `未处理候选（inbox） ${status.inbox || 0} · 已归档 ${status.archived || 0} 仅统计`, detail: `未进入自动分类的候选；已归档 ${status.archived || 0} 条不在这里展开。下一步：自动分类后台任务会处理未处理候选。`, tone: 'muted' },
     { id: 'triage', icon: Filter, label: '分诊', value: status.triage || 0, hint: '严重和高危候选自动入队', detail: '自动分类判定为严重或高危，等待人工判断可达性、重复和设计意图。下一步：自动流转后台任务会调用验证智能体。', tone: 'cool' },
-    { id: 'reproduce', icon: GitBranch, label: '待验证', value: status.reproduce || 0, hint: 'CVE 等级候选或已有确认的验证结论；等待验证（尚未复现）', detail: 'CVE 等级候选或已有确认的验证结论，但尚未复现。下一步：自动流转后台任务会准备图文报告并调用红队。', tone: 'amber' },
+    { id: 'reproduce', icon: GitBranch, label: '待验证', value: status.reproduce || 0, hint: 'CVE 等级候选或已有确认的验证结论；等待验证（尚未复现）', detail: 'CVE 等级候选或已有确认的验证结论，但尚未复现。下一步：自动流转后台任务会准备图文报告并调用 DEEP-POC。', tone: 'amber' },
     { id: 'cve', icon: ShieldCheck, label: 'CVE 跟踪', value: status.cve || 0, hint: '去重、披露、CNA', detail: '进入 CVE 去重和披露流程；当前需要人工或 CVE 裁定产物推进，不由自动流转创建。', tone: 'hot' },
-    { id: 'review', icon: BadgeCheck, label: '待验收', value: stageStats.reviewReady || 0, hint: '红队随机标记、独立审核和图文报告', detail: '同时满足红队捕获随机标记、独立审核通过和图文报告已生成，等待人工最终验收。', tone: 'green' },
+    { id: 'review', icon: BadgeCheck, label: '待验收', value: stageStats.reviewReady || 0, hint: 'DEEP-POC 随机标记、独立审核和图文报告', detail: '同时满足 DEEP-POC 捕获随机标记、独立审核通过和图文报告已生成，等待人工最终验收。', tone: 'green' },
     { id: 'closed', icon: Archive, label: '已关闭', value: status.closed || 0, hint: '误报、重复、已知 CVE 或设计限制', detail: '误报、重复、已知 CVE 或设计限制；自动验证结论为已排除时也会进入这里。', tone: 'muted' }
   ];
   const flowStats = flow?.stats || {};

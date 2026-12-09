@@ -266,7 +266,7 @@ async function main(root, fixture) {
 
     assert.equal(await cdp.evaluate("document.querySelectorAll('.agentic-pipeline .agentic-node').length"), 8);
     assert.deepEqual(await cdp.evaluate("[...document.querySelectorAll('.agentic-pipeline .agentic-node > strong')].map((node) => node.innerText)"), [
-      '环境构建', '安全审计编排', '攻击场景设计', '蓝队验证', '红队场景构建', '红队执行', '独立审核', '经验学习'
+      '环境构建', '安全审计编排', '攻击场景设计', 'POC 验证', 'DEEP-POC 场景构建', 'DEEP-POC 执行', '独立审核', '经验学习'
     ]);
     assert.ok(pipeline.rsiRewards && Array.isArray(pipeline.rsiRewards.history));
     assert.equal(await cdp.evaluate("document.querySelectorAll('.rsi-rewards').length"), 1);
@@ -290,12 +290,12 @@ async function main(root, fixture) {
     await cdp.evaluate("document.querySelector('.rsi-rewards button').click()");
     await cdp.evaluate("document.querySelector('.agentic-node[data-node-id=\"redteam-agent\"]').click()");
     await sleep(250);
-    assert.match(await cdp.evaluate("document.querySelector('.agentic-trace-drawer').innerText"), /红队执行 · 队员/);
+    assert.match(await cdp.evaluate("document.querySelector('.agentic-trace-drawer').innerText"), /DEEP-POC 执行 · 队员/);
     assert.equal(await cdp.evaluate("document.querySelectorAll('.agentic-trace-drawer .ccui-frame').length"), 0);
     const executionTasks = pipeline.nodes.find(node=>node.id==='redteam-agent').execution?.tasks || [];
-    assert.equal(await cdp.evaluate("document.querySelectorAll('[aria-label=\"红队执行队员\"] .verify-task').length"), executionTasks.length);
+    assert.equal(await cdp.evaluate("document.querySelectorAll('[aria-label=\"DEEP-POC 执行队员\"] .verify-task').length"), executionTasks.length);
     if(executionTasks.length) {
-      await cdp.evaluate("document.querySelector('[aria-label=\"红队执行队员\"] .verify-task button').click()");
+      await cdp.evaluate("document.querySelector('[aria-label=\"DEEP-POC 执行队员\"] .verify-task button').click()");
       await sleep(300);
       assert.ok((await cdp.evaluate("document.querySelector('.agentic-current-task').innerText")).includes(executionTasks[0].id));
       const ownTrace = pipeline.nodes.find(node=>node.id==='redteam-agent').traces.find(trace=>trace.id===executionTasks[0].traceId);
@@ -308,9 +308,9 @@ async function main(root, fixture) {
         assert.equal(await cdp.evaluate("document.querySelectorAll('.agentic-text-trace').length"),0);
       }
       await cdp.evaluate("document.querySelector('.member-back').click()");
-      assert.equal(await cdp.evaluate("document.querySelectorAll('[aria-label=\"红队执行队员\"] .verify-task').length"), executionTasks.length);
+      assert.equal(await cdp.evaluate("document.querySelectorAll('[aria-label=\"DEEP-POC 执行队员\"] .verify-task').length"), executionTasks.length);
     }
-    console.log('红队执行队员列表检查通过');
+    console.log('DEEP-POC 执行队员列表检查通过');
     await cdp.evaluate("document.querySelector('.agentic-trace-drawer button[aria-label=\"关闭轨迹\"]').click()");
     await cdp.evaluate("document.querySelector('.agentic-node[data-node-id=\"visual\"]').click()");
     await sleep(200);

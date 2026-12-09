@@ -235,7 +235,7 @@ export default function Sidebar({ board, filters, setFilters, facets, onImported
           </span>
           <span>
             <strong>只看待验收</strong>
-            <small>通过红队验证和独立审核，且图文报告齐全的候选</small>
+            <small>通过 DEEP-POC 验证和独立审核，且图文报告齐全的候选</small>
           </span>
         </button>
         <button

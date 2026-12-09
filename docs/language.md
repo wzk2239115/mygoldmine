@@ -38,7 +38,7 @@ python3 scripts/config/language.py --prompt
 - `scripts/env/build_env_agent.sh`（环境构建）
 - `scripts/redteam/build_lab.py`（lab builder）
 - `scripts/redteam/judge.py`（judge）
-- `scripts/redteam/agent.py`（红队 thought 字段）
+- `scripts/redteam/agent.py`（DEEP-POC 推理字段，`thought`）
 - `scripts/watch/watch.py`（diff-auditor）
 - `.claude/skills/project-cartographer/scripts/render_attack_scenes_agentic.py`（攻击场景导演）
 

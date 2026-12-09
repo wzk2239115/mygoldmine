@@ -1,4 +1,4 @@
-"""为红队解析与审计相同的模型服务配置，不输出密钥。"""
+"""为 DEEP-POC 解析与审计相同的模型服务配置，不输出密钥。"""
 import json
 import os
 from pathlib import Path
@@ -27,5 +27,5 @@ def resolve_model(model='', base_url='', api_key='', *, env=None, provider_file=
     if model == 'flint' and not base_url:
         base_url = 'http://100.81.81.75:8081/v1'
     if not base_url:
-        raise ValueError('模型服务地址未配置，请配置对应服务或指定红队服务地址')
+        raise ValueError('模型服务地址未配置，请配置对应服务或指定 DEEP-POC 服务地址')
     return model, base_url, api_key or 'local'

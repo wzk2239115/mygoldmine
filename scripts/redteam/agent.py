@@ -312,7 +312,7 @@ def run(options):
             if action["action"] == "propose_skill_update":
                 try:
                     refs=action.get("evidence",[])
-                    if any(not Path(name).resolve().is_relative_to(lab.run_dir.resolve()) for name in refs):raise ValueError("只能引用本次红队执行证据")
+                    if any(not Path(name).resolve().is_relative_to(lab.run_dir.resolve()) for name in refs):raise ValueError("只能引用本次 DEEP-POC 执行证据")
                     candidate=spool_proposal("redteam-agent",lab.run_dir,action.get("scope","project"),action.get("content",""),refs)
                     feedback={"status":"candidate","id":candidate["id"]}
                 except (ValueError,OSError) as exc:feedback={"status":"needs_revision","error":str(exc)}

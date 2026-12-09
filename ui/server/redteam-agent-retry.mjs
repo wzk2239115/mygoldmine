@@ -15,7 +15,7 @@ const dockerIds=output=>String(output).split(/\s+/).filter(id=>/^[a-f0-9]{12,64}
 // Both the containers and their network belong to one candidate execution.
 // Exact labels prevent cleanup from touching another task or a persistent environment.
 export async function cleanupOwnedLab(project,runId,invoke=dockerOutput) {
-  if(!safe(project)||!safe(runId))throw new Error('红队实验归属编号无效');
+  if(!safe(project)||!safe(runId))throw new Error('DEEP-POC 实验归属编号无效');
   const filters=[
     'label=mygoldmine.owner=redteam',
     `label=mygoldmine.project=${project}`,
@@ -123,7 +123,7 @@ export function agentCandidates(run) {
       path.join(run.runDir,'redteam/batch/construction/labs',project,id,'scenario.json'),
       path.join(repoRoot,'labs',project,id,'scenario.json')
     ]);
-    const reason=result.delivery_status && result.delivery_status!=='accepted'?'该成员缺少有效场景交付，已跳过':!finding?'缺少本轮候选问题文件':!scenario?'缺少可用红队场景，请先重跑场景构建':'';
+    const reason=result.delivery_status && result.delivery_status!=='accepted'?'该成员缺少有效场景交付，已跳过':!finding?'缺少本轮候选问题文件':!scenario?'缺少可用 DEEP-POC 场景，请先重跑场景构建':'';
     return {
       id,
       title:findings.get(id)?.title || result.title || item?.title || id,
@@ -196,7 +196,7 @@ export function executionSummaryStatus(values,readyCount) {
 export async function runAgentRetry(job,concurrency=10) {
   if(!Number.isInteger(concurrency) || concurrency<1 || concurrency>10)throw new Error('并发数必须在 1 到 10 之间');
   const selection=read(path.join(job.workspace,'redteam/agent-selection.json'));
-  if(!selection?.candidates?.length)throw new Error('没有可重跑的红队候选');
+  if(!selection?.candidates?.length)throw new Error('没有可重跑的 DEEP-POC 候选');
   const project=job.project;
   const runsRoot=path.join(job.workspace,'redteam/agent-runs');
   const summary={
@@ -234,9 +234,9 @@ export async function runAgentRetry(job,concurrency=10) {
     results.set(candidate.id,{
       id:candidate.id,title:candidate.title,status:'blocked',captured:false,
       scenario:candidate.scenario,finding:candidate.finding,run_dir:'',
-      error:candidate.reason || '缺少可用红队场景'
+      error:candidate.reason || '缺少可用 DEEP-POC 场景'
     });
-    update(candidate,'blocked',{status:'blocked',error:candidate.reason || '缺少可用红队场景'});
+    update(candidate,'blocked',{status:'blocked',error:candidate.reason || '缺少可用 DEEP-POC 场景'});
   }
   save();
   const ready=candidates.filter(candidate=>candidate.status==='ready');
@@ -309,7 +309,7 @@ export async function runAgentRetry(job,concurrency=10) {
 export function recoverExecutionAggregation(file) {
  file=path.resolve(file);
  const job=read(file);
- if(!job || job.node!=='redteam-agent' || job.status!=='completed' || job.exitCode!==0 || job.resultStatus!=='failed')throw Error('只能恢复正常执行结束但汇总失败的红队批次');
+ if(!job || job.node!=='redteam-agent' || job.status!=='completed' || job.exitCode!==0 || job.resultStatus!=='failed')throw Error('只能恢复正常执行结束但汇总失败的 DEEP-POC 验证批次');
  const expected=path.join(job.repoRoot,'runs',job.project,job.runId+'.meta','node-retries','redteam-agent',job.id);
  if(path.dirname(file)!==expected || job.root!==expected || job.workspace!==path.join(expected,'output'))throw Error('批次路径与项目不匹配');
  const summaryFile=path.join(job.workspace,'redteam/summary.json'),summary=read(summaryFile);

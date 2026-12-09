@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {labTasks,labTaskReport} from '../server/lab-tasks.mjs';
 const write=(file,data)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify(data));};
-for(const retry of [true,false])test(`红队并发卡片按当前批次关联独立轨迹与交付：${retry?'节点重跑':'项目流程'}`,t=>{
+for(const retry of [true,false])test(`DEEP-POC 并发卡片按当前批次关联独立轨迹与交付：${retry?'节点重跑':'项目流程'}`,t=>{
  const repo=fs.mkdtempSync(path.join(os.tmpdir(),'lab-tasks-'));t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
  const run={runDir:path.join(repo,'runs/demo/one'),project:'demo',runId:'one',isLive:true};
  const attemptRoot=`${run.runDir}.meta/node-retries/redteam-lab/latest`,workspace=path.join(attemptRoot,'output');

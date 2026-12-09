@@ -52,7 +52,7 @@ sys.exit(2)
  assert.equal(roster.tasks[0].traceId,'test-judge-F-1');
  assert.equal(roster.tasks[0].state,'completed');
 });
-test('未捕获或缺证据时禁止审核，不将普通红队完成视为成功证据',t=>{
+test('未捕获或缺证据时禁止审核，不将普通 DEEP-POC 完成视为成功证据',t=>{
  const {run,source}=fixture(t);
  write(path.join(source,'result.json'),{result:{captured:false}});
  assert.equal(judgeCandidates(run).length,0);
@@ -60,7 +60,7 @@ test('未捕获或缺证据时禁止审核，不将普通红队完成视为成�
  assert.equal(judgeTasks(run).tasks[0].traceId,'');
  assert.match(retryEligibility(run,'judge'),/已捕获随机标记/);
 });
-test('最新红队批次无成功结果时不借用历史成功证据，运行中时拒绝审核',t=>{
+test('最新 DEEP-POC 验证批次无成功结果时不借用历史成功证据，运行中时拒绝审核',t=>{
  const {run}=fixture(t);
  const root=path.join(`${run.runDir}.meta`,'node-retries/redteam-agent/latest');
  const workspace=path.join(root,'output');

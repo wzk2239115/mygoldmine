@@ -23,7 +23,7 @@ description: 围绕一条审计假设补调用链、输入控制、可达性、�
 - 覆盖条目：`.workspace/findings/coverage-ledger.json` 中的 `COVERAGE_ID`
 - 已有假设文件：`.workspace/findings/hypotheses/<COVERAGE_ID>.md`
 - 项目知识卡、误报排除条件、已发布技能规则
-- 可选的验证报告、红队结果、历史复审记录
+- 可选的验证报告、DEEP-POC 结果、历史复审记录
 
 ## 步骤
 
@@ -65,6 +65,6 @@ description: 围绕一条审计假设补调用链、输入控制、可达性、�
 ## 交接
 
 - 需要合并、去重、校准严重度：交给 `hypothesis-critic`。
-- 需要动态确认：交给 `verify-agent` 或红队流程；技能本身不执行验证。
+- 需要动态确认：交给 `verify-agent` 或 DEEP-POC 流程；技能本身不执行验证。
 - 复审：把新条件写入 `review_conditions`，交给 `audit-review-planner`。
 - 经验：把可复用判断和证据交给 `stage-skill-learning`，只提交候选。

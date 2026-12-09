@@ -1,6 +1,6 @@
 ---
 name: rsi-shared-experience
-description: 使用红蓝验证后发布的共享挖掘修复，排除已验证误报并复用已确认调查路径。每次审计时按需使用。
+description: 使用 POC 与 DEEP-POC 验证后发布的共享挖掘修复，排除已验证误报并复用已确认调查路径。每次审计时按需使用。
 ---
 
 # 共享挖掘经验

@@ -17,7 +17,7 @@ export const COLUMNS = [
     id: 'reproduce',
     code: 'REPRODUCE',
     label: '待验证',
-    hint: 'CVE 等级候选或已有确认的验证结论；自动流转会补图文报告并触发红队',
+    hint: 'CVE 等级候选或已有确认的验证结论；自动流转会补图文报告并触发 DEEP-POC',
     tone: 'amber'
   },
   {
@@ -31,7 +31,7 @@ export const COLUMNS = [
     id: 'review',
     code: 'REVIEW',
     label: '待验收',
-    hint: '红队捕获随机标记、独立审核通过并生成图文报告',
+    hint: 'DEEP-POC 捕获随机标记、独立审核通过并生成图文报告',
     tone: 'green',
     virtual: true
   },

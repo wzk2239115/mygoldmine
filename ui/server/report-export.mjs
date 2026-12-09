@@ -80,7 +80,7 @@ export function reportBundle(repo,finding,report) {
   }
  }
  entries.set('report.md',Buffer.from(markdown));
- entries.set('README.txt',Buffer.from('解压后打开 report.md 阅读，图片与证据均使用包内相对路径。\nassets：文生图插图及可用的生成记录。\nevidence/blue：动态验证结果、运行输出、验证程序及已落盘证据。\nevidence/red：红队结果、场景、候选和工具执行轨迹。\nevidence/judge：独立审核结果。\nmanifest.json：来源、大小与 SHA-256。源码未包含，请按报告提交版本获取。\n'));
+ entries.set('README.txt',Buffer.from('解压后打开 report.md 阅读，图片与证据均使用包内相对路径。\nassets：文生图插图及可用的生成记录。\nevidence/blue：动态验证结果、运行输出、验证程序及已落盘证据。\nevidence/red：DEEP-POC 结果、场景、候选和工具执行轨迹。\nevidence/judge：独立审核结果。\nmanifest.json：来源、大小与 SHA-256。源码未包含，请按报告提交版本获取。\n'));
  const manifest={project:finding.project,runId:finding.runId,findingId:finding.id,commit:finding.commit,files:inventory};
  for(const name of ['report.md','README.txt']){const bytes=entries.get(name);manifest.files.push({path:name,size:bytes.length,sha256:sum(bytes)});}
  entries.set('manifest.json',Buffer.from(JSON.stringify(manifest,null,2)));

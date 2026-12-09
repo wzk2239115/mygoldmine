@@ -1,6 +1,6 @@
 ---
 name: mining-repair-learning
-description: 在红蓝验证后归纳挖掘经验，形成共享或仓库专属修复候选。由 mining-repair-learner 在主流程第 6 阶段使用。
+description: 在 POC 与 DEEP-POC 验证后归纳挖掘经验，形成共享或仓库专属修复候选。由 mining-repair-learner 在主流程第 6 阶段使用。
 ---
 
 # 挖掘修复学习
@@ -9,7 +9,7 @@ description: 在红蓝验证后归纳挖掘经验，形成共享或仓库专属�
 
 本技能负责组合，不替代已有分析能力。按以下顺序选择相关文件，不要一次加载全部技能：
 
-1. `verification-experience-analyzer`：关联红蓝证据，区分误报、已确认、未知和受阻。
+1. `verification-experience-analyzer`：关联 POC 与 DEEP-POC 证据，区分误报、已确认、未知和受阻。
 2. `repair-scope-analyzer`：判断共享或仓库专属作用域及跨项目失效边界。
 3. `knowledge/playbooks/evidence-first.md` 与 `reachability.md`：检查证据链和可达性。
 4. `knowledge/false-positives/README.md`、`knowledge/cases/`、`knowledge/project-types/` 和 `knowledge/projects/`：复用历史反例、项目类型和项目知识。
@@ -18,7 +18,7 @@ description: 在红蓝验证后归纳挖掘经验，形成共享或仓库专属�
 
 ## 输入证据
 
-- 蓝队验证结论、红队实际运行和独立审核结果、人工整理结论。
+- POC 验证结论、DEEP-POC 实际运行和独立审核结果、人工整理结论。
 - 候选问题的根因、入口、默认配置、可达性、反证和来源项目。
 - 证据等级与来源问题实例。实际运行、独立审核和人工结论才是可信证据；静态相似与未知结论不能冒充可信证据。
 
@@ -39,4 +39,4 @@ description: 在红蓝验证后归纳挖掘经验，形成共享或仓库专属�
 
 ## 输出边界
 
-学习智能体只输出候选文档。确定性主流程负责证据校验、隔离候选重跑、红蓝验证、评估、发布和回滚。学习智能体不得跳过这些步骤。
+学习智能体只输出候选文档。确定性主流程负责证据校验、隔离候选重跑、POC 与 DEEP-POC 验证、评估、发布和回滚。学习智能体不得跳过这些步骤。

@@ -6,7 +6,7 @@ const read=file=>{try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{ret
 const write=(file,data)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(`${file}.tmp`,JSON.stringify(data,null,2));fs.renameSync(`${file}.tmp`,file);};
 export function judgeCandidates(run) {
  const latest=nodeAttempts(run.runDir,'redteam-agent').at(-1);
- if(latest?.status==='running')throw Error('红队执行正在重跑，请等待结束');
+ if(latest?.status==='running')throw Error('DEEP-POC 执行正在重跑，请等待结束');
  const root=path.join(latest?.workspace || run.runDir,'redteam');
  const summary=read(path.join(root,'summary.json'));
  const base=path.resolve(latest?.workspace || run.runDir);
@@ -29,7 +29,7 @@ export function judgeCandidates(run) {
 }
 export function prepareJudgeRetry(run,workspace) {
  const candidates=judgeCandidates(run);
- if(!candidates.length)throw Error('没有已捕获随机标记且证据完整的红队结果，请先完成红队执行');
+ if(!candidates.length)throw Error('没有已捕获随机标记且证据完整的 DEEP-POC 结果，请先完成 DEEP-POC 执行');
  const selected=candidates.map(candidate=>{
   const directory=path.join(workspace,'judge/runs',candidate.id);
   fs.mkdirSync(directory,{recursive:true});

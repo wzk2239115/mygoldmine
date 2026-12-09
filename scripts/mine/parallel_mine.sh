@@ -817,7 +817,7 @@ fi
 
 SHARED_REPAIR_RC=0
 if [ "$STOP_REQUESTED" = "0" ] && [ "$SKIP_MINING_REPAIR" -eq 0 ] && [ -f "$REPO_ROOT/scripts/rsi/post_validation.sh" ]; then
-    log "开始批量共享修复：汇总红蓝经验并生成候选"
+    log "开始批量共享修复：汇总 POC 与 DEEP-POC 经验并生成候选"
     bash "$REPO_ROOT/scripts/rsi/post_validation.sh" \
         --project batch --run-dir "$STATE_DIR/rsi" > "$LOGS_DIR/shared-repair.log" 2>&1
     SHARED_REPAIR_RC=$?

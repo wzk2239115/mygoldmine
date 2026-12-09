@@ -154,7 +154,7 @@ def validate_verification_report(file, boundary):
     if not isinstance(evidence, list):
         raise ValueError("验证报告 evidence 必须是路径数组")
     if data.get("verdict") == "confirmed" and not evidence:
-        raise ValueError("蓝队确认缺少明确的证据附件")
+        raise ValueError("POC 确认缺少明确的证据附件")
     for value in evidence:
         if not isinstance(value, str):
             raise ValueError("验证证据路径必须是字符串")

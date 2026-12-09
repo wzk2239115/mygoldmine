@@ -32,7 +32,7 @@ export function attachCandidateFlow(run,nodes) {
    if(node.id==='orchestrator'){state='recorded';reason='已写入审计报告，尚不代表运行验证通过';}
    else if(task){state=task.state || 'recorded';reason=task.reason || task.label || '本阶段已记录';}
    else if(reasons.has(id) && ['verify','redteam-lab'].includes(node.id))reason=reasons.get(id);
-   else if(['redteam-lab','redteam-agent'].includes(node.id))reason=!blue.has(id)?'尚无蓝队验证记录，等待前置验证':blue.get(id).verdict!=='confirmed'?'蓝队未确认，保留结论并等待补证':'蓝队已确认，本阶段尚无记录，仍待处理';
+   else if(['redteam-lab','redteam-agent'].includes(node.id))reason=!blue.has(id)?'尚无 POC 验证记录，等待前置验证':blue.get(id).verdict!=='confirmed'?'POC 未确认，保留结论并等待补证':'POC 已确认，本阶段尚无记录，仍待处理';
    else if(node.id==='judge')reason=execution.get(id)?.captured?'已取得捕获结果，尚无本阶段审核记录':'尚无来源完整的成功捕获证据，不启动审核';
    if(stale){state='stale';reason='本阶段上游报告或验证批次已变化，旧记录不能证明本候选已处理';}
    return {id,title:finding.title || id,severity:finding.severity || 'unknown',state,reason,hasRecord:node.id==='orchestrator' || Boolean(task)};

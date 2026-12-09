@@ -175,7 +175,7 @@ export default function AgenticTraceDrawer({ project, runId, node: initialNode, 
         </div> : null}
         <div className={`drawer-body agentic-trace-body ${teamNode && !memberView ? 'member-roster-body' : ''}`}>
           {panel==='artifacts' ? <NodeArtifacts project={project} runId={runId} node={node.id} initialArtifactId={artifactId} /> : teamNode && !memberView ? <>
-            <p className="member-roster-hint">选择一位{node.id === 'verify' ? '蓝队验证' : node.id === 'judge' ? '独立审核' : node.id === 'visual' ? '场景设计' : node.id === 'redteam-agent' ? '红队执行' : '红队构建'}队员，查看他的执行轨迹。</p>
+            <p className="member-roster-hint">选择一位{node.id === 'verify' ? 'POC 验证' : node.id === 'judge' ? '独立审核' : node.id === 'visual' ? '场景设计' : node.id === 'redteam-agent' ? 'DEEP-POC 执行' : 'DEEP-POC 构建'}队员，查看他的执行轨迹。</p>
           {node.id === 'judge' ? <JudgeTasks review={node.review} onSelect={selectTask} /> : null}
           {node.id === 'visual' ? <SceneTasks scenes={node.scenes} images={sceneImages} onSelect={selectTask} onImage={item=>{setArtifactId(item.id);setPanel('artifacts');setSelection(initialTaskSelection(node));}} /> : null}
           {node.id === 'redteam-agent' ? <AgentTasks execution={node.execution} onSelect={selectTask} /> : null}
@@ -202,7 +202,7 @@ export default function AgenticTraceDrawer({ project, runId, node: initialNode, 
                 <FileText size={15} aria-hidden="true" />
                 <strong>{selected.label}</strong>
                 {showRaw ? <button type="button" className="traj-button" onClick={() => setShowRaw(false)}>返回会话视图</button> : null}
-                <span>{selected.kind === 'execution' ? '红队结构化执行轨迹' : '执行日志'}</span>
+                <span>{selected.kind === 'execution' ? 'DEEP-POC 结构化执行轨迹' : '执行日志'}</span>
               </div>
               {error ? <div className="inline-error" role="alert">{error}</div> : null}
               {selected.id === 'startup' ? <p className="agentic-startup-reason">{node.detail}。这是本次历史运行的启动日志。</p> : null}

@@ -349,10 +349,10 @@ def redteam_one(item, args):
     artifact = str(output / "summary.json")
     if outcome == "judge_approved":
         return (
-            "reproduce", "自动流转：红队独立审核通过，检查待人工验收条件",
+            "reproduce", "自动流转：DEEP-POC 独立审核通过，检查待人工验收条件",
             outcome, [artifact],
         )
-    return "reproduce", f"自动流转：红队验证结束（结果：{outcome}）", outcome, [artifact]
+    return "reproduce", f"自动流转：DEEP-POC 验证结束（结果：{outcome}）", outcome, [artifact]
 
 
 def update_record(state, key, status, reason, stage, outcome, attempts, artifacts, extra=None):

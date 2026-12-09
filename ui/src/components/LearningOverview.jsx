@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {api} from '../api.js';
-const stages={environment:'I 环境构建',orchestrator:'II 审计编排',visual:'III 攻击设计',verify:'IV 蓝队验证','redteam-lab':'V 场景构建','redteam-agent':'VI 红队执行',judge:'VII 独立审核',learner:'VIII 经验学习'};
+const stages={environment:'I：环境构建',orchestrator:'II：审计编排',visual:'III：攻击设计',verify:'IV：POC 验证','redteam-lab':'V：场景构建','redteam-agent':'VI：DEEP-POC 执行',judge:'VII：独立审核',learner:'VIII：经验学习'};
 const categories={method_gap:'方法缺口',project_knowledge:'项目经验',framework_bug:'框架问题',insufficient_evidence:'证据不足',no_change:'无需修改'};
 const number=value=>Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:2}):'未记录';
 export default function LearningOverview({project,runId,onTrace}){

@@ -5,10 +5,10 @@ import {acceptedStageDelivery} from './delivery-contract.mjs';
 const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file+'.tmp',JSON.stringify(value,null,2));fs.renameSync(file+'.tmp',file);};
 export function partialAgentDelivery(workspace) {
  const file=path.join(workspace,'redteam/summary.json'),summary=JSON.parse(fs.readFileSync(file,'utf8'));
- if(!Array.isArray(summary.results))throw Error('红队执行批次缺少成员结果');
+ if(!Array.isArray(summary.results))throw Error('DEEP-POC 执行批次缺少成员结果');
  const deliveries=[],excluded=[],seen=new Set();
  for(const row of summary.results){
-  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(row.id || '') || seen.has(row.id))throw Error('红队成员编号无效或重复');
+  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(row.id || '') || seen.has(row.id))throw Error('DEEP-POC 成员编号无效或重复');
   seen.add(row.id);
   if(!row.run_dir)continue;
   try {

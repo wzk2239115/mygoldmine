@@ -263,7 +263,7 @@ def convert_run(
             "message": {
                 "role": "user",
                 "content": (
-                    "红队执行记录：以下为结构化模型循环的会话展示，计划动作不代表已执行；"
+                    "DEEP-POC 执行记录：以下为结构化模型循环的会话展示，计划动作不代表已执行；"
                     "实际执行以工具调用和返回结果为准。"
                     if is_execution
                     else _header_text(meta, run_dir.name, project)

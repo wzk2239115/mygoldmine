@@ -31,14 +31,14 @@ export function retryEligibility(run,node) {
   if(node==='verify' && (!status.env_image || !status.target))return '缺少环境镜像或源码信息';
   if(node==='redteam-lab') {
     if(!status.target || !fs.existsSync(status.target) || !fs.statSync(status.target).isDirectory())return '缺少可用的项目源码目录';
-    try {if(!labCandidates(run).length)return '没有可重跑的红队候选';}catch(error){return error.message;}
+    try {if(!labCandidates(run).length)return '没有可重跑的 DEEP-POC 候选';}catch(error){return error.message;}
   }
   if(node==='redteam-agent') {
     if(nodeAttempts(run.runDir,'redteam-lab').at(-1)?.status==='running')return '场景构建正在重跑，请等待结束';
-    try {if(!agentCandidates(run).some(candidate=>candidate.status==='ready'))return '没有可用红队场景，请先重跑场景构建';}catch(error){return error.message;}
+    try {if(!agentCandidates(run).some(candidate=>candidate.status==='ready'))return '没有可用 DEEP-POC 场景，请先重跑场景构建';}catch(error){return error.message;}
   }
   if(node==='judge') {
-    try {if(!judgeCandidates(run).length)return '没有已捕获随机标记且证据完整的红队结果，请先完成红队执行';}catch(error){return error.message;}
+    try {if(!judgeCandidates(run).length)return '没有已捕获随机标记且证据完整的 DEEP-POC 结果，请先完成 DEEP-POC 执行';}catch(error){return error.message;}
   }
   return '';
 }

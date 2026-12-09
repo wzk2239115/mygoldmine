@@ -17,7 +17,7 @@ import {reportProject,runtimeEnvironment,verificationAttachments,acceptedStageDe
 const self=fileURLToPath(import.meta.url);
 const repo=path.resolve(path.dirname(self),'../..');
 export const stages=['environment','orchestrator','visual','verify','redteam-lab','redteam-agent','judge','learner'];
-const titles=['01 环境构建','02 安全审计编排','03 攻击场景设计','04 蓝队验证','05 红队场景构建','06 红队执行','07 独立审核','08 经验学习'];
+const titles=['01 环境构建','02 安全审计编排','03 攻击场景设计','04 POC 验证','05 DEEP-POC 场景构建','06 DEEP-POC 执行','07 独立审核','08 经验学习'];
 const read=file=>{try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}};
 const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true});const tmp=`${file}.${process.pid}.tmp`;fs.writeFileSync(tmp,JSON.stringify(value,null,2));fs.renameSync(tmp,file);};
 function save(file,state) {
@@ -266,7 +266,7 @@ export async function execute(state,node,file) {
     if(state.reportHash && hash(report)!==state.reportHash)throw Error('总报告已改变，禁止继续旧执行计划');
     state.reportHash=hash(report);
     let reason='';
-    if(node==='redteam-lab'){try{if(!labCandidates(run).length)reason='没有蓝队已确认且产物完整的候选';}catch(error){if(/没有蓝队|没有可重跑/.test(error.message))reason=error.message;else throw error;}}
+    if(node==='redteam-lab'){try{if(!labCandidates(run).length)reason='没有 POC 已确认且产物完整的候选';}catch(error){if(/没有 POC|没有可重跑/.test(error.message))reason=error.message;else throw error;}}
     if(node==='redteam-agent'&&!agentCandidates(run).some(item=>item.status==='ready'))reason='没有通过场景检查的候选';
     if(node==='judge'&&!judgeCandidates(run).length)reason='没有已捕获随机标记且来源完整的证据';
     if(reason){if(state.initialJob && node===state.start){const job=read(state.initialJob);write(state.initialJob,{...job,status:'completed',resultStatus:'skipped',exitCode:0,downstreamNotice:reason,endedAt:new Date().toISOString()});}receipt.status='skipped';receipt.reason=reason;receipt.outputs=prior?.outputs || manifest([report]);return receipt;}

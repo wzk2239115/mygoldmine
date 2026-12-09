@@ -43,7 +43,7 @@ bash run.sh targets/deepseek-harness --env-agent off
 ```
 
 查看：`<run>.meta/env-phase.json`、`<run>.meta/env-build-agent-1.log`。
-报告完整性检查通过后，`run.sh` 默认继续生成 `visual-rendered/report-illustrated.md` 与场景图，执行真实 `verify-agent`（`verify/agent/summary.json`），再运行红队批量执行与独立审核（`redteam/summary.json`）。可用 `--skip-visual`、`--skip-verify`、`--skip-redteam` 分别关闭。
+报告完整性检查通过后，`run.sh` 默认继续生成 `visual-rendered/report-illustrated.md` 与场景图，执行真实 `verify-agent`（`verify/agent/summary.json`），再运行 DEEP-POC 批量执行与独立审核（`redteam/summary.json`）。可用 `--skip-visual`、`--skip-verify`、`--skip-redteam` 分别关闭。
 `env-phase.json` 记录运行时检测结果：Claude、技能和脚本是否可用，以及缺失项、智能体状态、备用方案状态和最终状态；智能体直接成功时备用方案状态为 `not_run`。`run.sh --status` 会显示 `env_agent_status` 和 `env_agent_reason`。
 
 ## 构建命令
@@ -74,5 +74,5 @@ bash scripts/env/build_env.sh targets/verl --mode full --timeout 7200
 ## 下一步
 
 1. 对 5 个目标逐个执行 `--mode auto` 构建，记录 `ready`、`partial` 或 `blocked`。
-2. 用 `run.sh` 主流程让 `verify-agent` 生成验证程序、`run_verify.sh` 执行，再检查红队批量执行与独立审核是否满足待人工验收条件。
+2. 用 `run.sh` 主流程让 `verify-agent` 生成验证程序、`run_verify.sh` 执行，再检查 DEEP-POC 批量执行与独立审核是否满足待人工验收条件。
 3. 最终报告区分静态候选问题与 `confirmed`、`rejected`、`inconclusive`、`blocked` 验证结论。

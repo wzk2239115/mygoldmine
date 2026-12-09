@@ -40,7 +40,7 @@ function fixture(t) {
  return {repoRoot,run};
 }
 
-test('红队场景重跑使用本轮候选和红队模型，隔离产物、区分受阻，不启动后续阶段',async t=>{
+test('DEEP-POC 场景重跑使用本轮候选和 DEEP-POC 模型，隔离产物、区分受阻，不启动后续阶段',async t=>{
  const {repoRoot,run}=fixture(t);
  const original=fs.readFileSync(path.join(run.runDir,'redteam/summary.json'),'utf8');
  const shared=path.join(repoRoot,'labs/demo/F-1/scenario.json');write(shared,{original:true});
@@ -87,7 +87,7 @@ print(json.dumps({'scenario_valid':True,'finding_id':identifier,'scenario':str(s
  assert.equal(nodes['redteam-agent'].status,'pending');assert.equal(nodes.judge.status,'pending');
 });
 
-test('红队场景重跑拒绝缺失源码、跨运行清单、危险编号与不属于本轮报告的候选',t=>{
+test('DEEP-POC 场景重跑拒绝缺失源码、跨运行清单、危险编号与不属于本轮报告的候选',t=>{
  const {repoRoot,run}=fixture(t);
  write(`${run.runDir}.meta/status.json`,{target:path.join(repoRoot,'missing')});
  assert.match(retryEligibility(run,'redteam-lab'),/源码/);
@@ -98,7 +98,7 @@ test('红队场景重跑拒绝缺失源码、跨运行清单、危险编号与�
  }
 });
 
-for(const [jobs,count,peak] of [[undefined,12,10],[2,4,2]])test(`红队候选池限制并发 ${jobs || 10}，结果保持原顺序并分别保存`,async t=>{
+for(const [jobs,count,peak] of [[undefined,12,10],[2,4,2]])test(`DEEP-POC 候选池限制并发 ${jobs || 10}，结果保持原顺序并分别保存`,async t=>{
  const {repoRoot,run}=fixture(t),workspace=path.join(`${run.runDir}.meta/node-retries/redteam-lab/parallel/output`);
  const findings=Array.from({length:count},(_,i)=>({id:`F-${String(i).padStart(2,'0')}`,severity:'high'}));
  write(path.join(run.runDir,'audit-report.json'),{findings});
@@ -135,7 +135,7 @@ print(json.dumps({'scenario_valid':True,'finding_id':finding['id'],'scenario':st
  await assert.rejects(()=>runLabRetry(job,11),/并发数/);
 });
 
-test('红队节点只接收蓝队确认且完整的交付，最新蓝队运行时不能使用旧结果',t=>{
+test('DEEP-POC 验证节点只接收 POC 确认且完整的交付，最新 POC 运行时不能使用旧结果',t=>{
  const {repoRoot,run}=fixture(t);
  const root=path.join(run.runDir,'verify/agent');
  const report=JSON.parse(fs.readFileSync(path.join(root,'F-2/verify-report.json')));report.verdict='blocked';write(path.join(root,'F-2/verify-report.json'),report);
@@ -149,7 +149,7 @@ test('红队节点只接收蓝队确认且完整的交付，最新蓝队运行�
   const roster=labTasks(run);assert.equal(roster.blueHandoffCount,2);assert.equal(roster.blueAttemptId,'original');
   assert.equal(roster.excluded[0].id,'F-2');assert.deepEqual(roster.tasks.map(x=>x.id),['F-1','F-3']);
   write(`${run.runDir}.meta/node-retries/verify/new/attempt.json`,{id:'new',project:'demo',runId:'one',workspace:path.join(repoRoot,'new'),status:'running',startedAt:'2026-11-05'});
-  assert.match(retryEligibility(run,'redteam-lab'),/蓝队验证正在运行/);
+  assert.match(retryEligibility(run,'redteam-lab'),/POC 验证正在运行/);
  });
 });
 

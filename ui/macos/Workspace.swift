@@ -8,8 +8,8 @@ struct StageRecord: Codable {
 
     static let stages = [
         ("environment", "环境构建"), ("orchestrator", "安全审计编排"),
-        ("visual", "攻击场景设计"), ("verify", "蓝队验证"),
-        ("redteam-lab", "红队场景构建"), ("redteam-agent", "红队执行"),
+        ("visual", "攻击场景设计"), ("verify", "POC 验证"),
+        ("redteam-lab", "DEEP-POC 场景构建"), ("redteam-agent", "DEEP-POC 执行"),
         ("judge", "独立审核"), ("learner", "经验学习"),
     ]
     static let statusLabels = [

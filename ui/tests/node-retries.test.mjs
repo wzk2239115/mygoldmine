@@ -31,7 +31,7 @@ test('独立重跑隔离产物、拒绝并发并保留原始输入', async t => 
  assert.ok(listAgenticTraces(run,'visual').some(trace=>trace.id===`${started.id}-worker`));
 });
 
-test('蓝队重跑进程正常退出但候选全部受阻时保留受阻状态', async t => {
+test('POC 验证重跑进程正常退出但候选全部受阻时保留受阻状态', async t => {
  const repoRoot=fs.mkdtempSync(path.join(os.tmpdir(),'node-retry-blocked-'));
  t.after(()=>fs.rmSync(repoRoot,{recursive:true,force:true}));
  const runDir=path.join(repoRoot,'runs/demo/one');fs.mkdirSync(`${runDir}.meta`,{recursive:true});

@@ -312,7 +312,7 @@ def main() -> int:
             continue
         review[key] = {
             "score": 100,
-            "reason": "红队已捕获随机标记 · 独立审核通过 · 图文报告已生成",
+            "reason": "DEEP-POC 已捕获随机标记 · 独立审核通过 · 图文报告已生成",
             "runtime": "runtime-validated",
             "trace": str(result_path),
             "flag_provenance": provenance,
@@ -330,7 +330,7 @@ def main() -> int:
         rendered = visual / "visual-rendered"
         if not (rendered / "report-illustrated.md").is_file() or not (rendered / f"scene-{item['finding_id']}.webp").is_file():
             continue
-        review[key] = {"score": 100, "reason": "红队证据已核验 · 独立审核通过 · 图文报告已生成",
+        review[key] = {"score": 100, "reason": "DEEP-POC 证据已核验 · 独立审核通过 · 图文报告已生成",
                        "runtime": "runtime-validated", "trace": judge["artifact"]}
 
     payload = {

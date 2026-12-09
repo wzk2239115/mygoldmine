@@ -76,7 +76,7 @@ sys.exit(0 if captured else 2)
   return {repoRoot,run,runDir,findings};
 }
 
-test('红队执行节点重跑按候选并行并隔离产物，不自动启动审核', async t=>{
+test('DEEP-POC 执行节点重跑按候选并行并隔离产物，不自动启动审核', async t=>{
   const {repoRoot,run,runDir}=fixture(t);
   const original=fs.readFileSync(path.join(runDir,'redteam/summary.json'),'utf8');
   assert.equal(retryEligibility(run,'redteam-agent'),'');
@@ -104,17 +104,17 @@ test('红队执行节点重跑按候选并行并隔离产物，不自动启动�
   assert.equal(nodes.judge.status,'pending');
 });
 
-test('没有可用红队场景时拒绝重跑，并保留候选受阻原因', t=>{
+test('没有可用 DEEP-POC 场景时拒绝重跑，并保留候选受阻原因', t=>{
   const {repoRoot,run,runDir}=fixture(t);
   for(const id of ['F-1','F-2'])fs.rmSync(path.join(repoRoot,'labs/demo',id,'scenario.json'));
-  assert.match(retryEligibility(run,'redteam-agent'),/没有可用红队场景/);
+  assert.match(retryEligibility(run,'redteam-agent'),/没有可用 DEEP-POC 场景/);
   const candidates=agentCandidates(run);
   assert.equal(candidates.length,2);
   assert.ok(candidates.every(item=>item.status==='blocked' && item.reason.includes('场景')));
   assert.equal(fs.existsSync(path.join(runDir,'redteam/summary.json')),true);
 });
 
-test('红队执行并发上限按参数生效，结果保持候选顺序', async t=>{
+test('DEEP-POC 执行并发上限按参数生效，结果保持候选顺序', async t=>{
   const repoRoot=fs.mkdtempSync(path.join(os.tmpdir(),'agent-retry-parallel-'));
   t.after(()=>fs.rmSync(repoRoot,{recursive:true,force:true}));
   const runDir=path.join(repoRoot,'runs/demo/one');
@@ -167,14 +167,14 @@ update(-1);sys.exit(0)
   assert.equal(second.active,0);assert.equal(second.peak,4);
 });
 
-test('红队执行重跑拒绝跨运行或跨项目候选', t=>{
+test('DEEP-POC 执行重跑拒绝跨运行或跨项目候选', t=>{
   const {repoRoot,run,runDir}=fixture(t);
   write(path.join(runDir,'redteam/candidates.json'),{candidates:[
     {id:'F-1',project:'demo',run_id:'other'},
     {id:'F-2',project:'other',run_id:'one'}
   ]});
   assert.deepEqual(agentCandidates(run),[]);
-  assert.match(retryEligibility(run,'redteam-agent'),/没有可用红队场景/);
+  assert.match(retryEligibility(run,'redteam-agent'),/没有可用 DEEP-POC 场景/);
 });
 
 test('页面模式06结束后无完整成功证据时跳过07并自动启动08', async t=>{
@@ -288,7 +288,7 @@ test('只重算完整旧批次的汇总，不修改原执行结果且归档旧�
  assert.equal(fs.readFileSync(path.join(execution,'result.json'),'utf8'),before);
  assert.throws(()=>recoverExecutionAggregation(file),/只能恢复/);
 });
-test('真实红队执行异常不得作为汇总错误恢复',async t=>{
+test('真实 DEEP-POC 执行异常不得作为汇总错误恢复',async t=>{
  const {repoRoot,runDir}=fixture(t),root=path.join(runDir+'.meta/node-retries/redteam-agent/error'),workspace=path.join(root,'output');
  const file=path.join(root,'attempt.json');
  write(file,{id:'error',node:'redteam-agent',project:'demo',runId:'one',repoRoot,root,workspace,status:'completed',exitCode:0,resultStatus:'failed'});

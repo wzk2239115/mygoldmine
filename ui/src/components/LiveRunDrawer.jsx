@@ -128,7 +128,7 @@ export default function LiveRunDrawer({ run, onClose, onToast }) {
             <span>{run.container || (run.recovery ? '独立任务恢复' : '容器等待中')}</span>
             {run.visualStatus ? <span>图文 {run.visualStatus}</span> : null}
             {run.verifyAgentStatus ? <span>验证 {run.verifyAgentStatus}</span> : null}
-            {run.redteamStatus ? <span>红队 {run.redteamStatus}</span> : null}
+            {run.redteamStatus ? <span>DEEP-POC {run.redteamStatus}</span> : null}
             {run.reviewReady ? <span className="report-ready">待验收 {run.reviewReady}</span> : null}
             {run.hasReport ? <span className="report-ready">{run.finished ? '报告已写入' : '草稿'}</span> : null}
           </div>

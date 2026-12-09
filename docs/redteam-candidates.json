@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "note": "17 条进入红队队列的候选。必须存在 labs/<project>/scenario.json 才能实际启动 victim。",
+  "note": "17 条进入 DEEP-POC 队列的候选。必须存在 labs/<project>/scenario.json 才能实际启动 victim。",
   "candidates": [
     {"project": "aud-048-opensandbox", "id": "CP-001"},
     {"project": "aud-048-opensandbox", "id": "EXECD-001"},

@@ -8,7 +8,7 @@
 {
   "target_stage": "verify",
   "scope": "project",
-  "problem": "蓝队验证在环境缺失时仍把结果写成已确认；需要把受阻条件写入判断。",
+  "problem": "POC 验证在环境缺失时仍把结果写成已确认；需要把受阻条件写入判断。",
   "suggestions": [
     {
       "type": "replace",

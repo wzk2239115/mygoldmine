@@ -10,7 +10,7 @@ export default function StageResults({results}) {
  if(!results || !Object.keys(results).length)return null;
  return <section className="detail-section finding-stage-results" aria-label="候选阶段结果">
   <h3>验证与审核结果</h3>
-  {[['blue','蓝队验证'],['red','红队执行'],['judge','独立审核']].map(([key,title])=>{
+  {[['blue','POC 验证'],['red','DEEP-POC 执行'],['judge','独立审核']].map(([key,title])=>{
    const row=results[key] || {status:'not_run'};
    return <div key={key} className="finding-stage-result" data-stage={key}>
     <div><strong>{title}</strong><span>{LABELS[row.status] || row.status}</span>{row.provenanceVerified?<small>证据已核验</small>:null}</div>
