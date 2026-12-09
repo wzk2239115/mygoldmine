@@ -6,7 +6,20 @@ struct Stage: Decodable {
     let status: String
 }
 
+struct Finding: Decodable {
+    let id: String
+    let title: String
+    let severity: String
+    let description: String
+
+    var severityLabel: String {
+        ["critical": "严重", "high": "高危", "medium": "中危", "low": "低危", "info": "信息"][severity] ?? severity
+    }
+}
+
 struct Snapshot: Decodable {
+    struct ReportRecord: Decodable { let findings: [Finding] }
+    let record: ReportRecord
     let overview: [Stage]
     let report: String
 }
@@ -19,7 +32,23 @@ struct BoardItem {
 
     enum Content {
         case overview([Stage])
+        case findings([Finding])
         case report(String, markdown: Bool)
+        case project(UUID)
+        case linkedReport(URL)
+    }
+}
+
+enum BoardTheme: Int {
+    case system, light, dark
+    static let labels = ["跟随系统", "浅色", "深色"]
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
     }
 }
 
@@ -27,11 +56,23 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
                               NSTableViewDataSource, NSTableViewDelegate {
     private let smoke = CommandLine.arguments.contains("--self-test")
     private let table = NSTableView()
+    private let preferences = UserDefaults.standard
+    private let themeKey = "boardTheme"
+    private let launchPageKey = "boardLaunchPage"
     private let heading = NSTextField(labelWithString: "")
     private let caption = NSTextField(labelWithString: "")
     private let detail = NSView()
     private var window: NSWindow?
+    private var contentPane: NSView?
+    private var findingList: FindingList?
     private var items: [BoardItem] = []
+    private var sampleItems: [BoardItem] = []
+    private var projects: [LocalProject] = []
+    private var workspace: Workspace?
+    private var reportFiles: [BoardItem] = []
+    private var inspectedProject: UUID?
+    private var noteEditor: NSTextView?
+    private var scanning = false
     private var preview: NSTextView?
     private var overviewRows: [NSView] = []
     private var failed = false
@@ -39,6 +80,20 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             try loadSample()
+            let directory: URL
+            if smoke, let flag = CommandLine.arguments.firstIndex(of: "--self-test"),
+               CommandLine.arguments.indices.contains(flag + 1) {
+                directory = URL(fileURLWithPath: CommandLine.arguments[flag + 1]).deletingLastPathComponent()
+                    .appendingPathComponent("test-workspace")
+            } else {
+                directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                       appropriateFor: nil, create: true)
+                    .appendingPathComponent("dev.mygoldmine.readonly-board")
+            }
+            let storage = Workspace(file: directory.appendingPathComponent("projects.json"))
+            workspace = storage
+            projects = try storage.load()
+            rebuildItems()
             buildWindow()
             buildMenu()
             guard let window else { return }
@@ -49,7 +104,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 NSApp.activate(ignoringOtherApps: true)
             }
         } catch {
-            fail("无法加载应用内的示例报告。")
+            fail("无法读取示例或本机项目记录。")
         }
     }
 
@@ -62,9 +117,11 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let record = parsed?["record"] else { throw CocoaError(.fileReadCorruptFile) }
         let recordData = try JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys])
-        items = [
+        sampleItems = [
             BoardItem(title: "阶段概览", subtitle: "内置演示 · 八个阶段", icon: "square.grid.2x2",
                       content: .overview(snapshot.overview)),
+            BoardItem(title: "候选问题", subtitle: "内置演示 · 可搜索", icon: "tablecells",
+                      content: .findings(snapshot.record.findings)),
             BoardItem(title: "审计报告", subtitle: "内置演示 · Markdown", icon: "doc.text",
                       content: .report(snapshot.report, markdown: true)),
             BoardItem(title: "报告数据", subtitle: "内置演示 · JSON", icon: "curlybraces",
@@ -73,15 +130,16 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func buildWindow() {
-        let split = NSSplitViewController()
-        let sidebar = NSViewController()
-        sidebar.view = NSView()
-        let presentation = NSViewController()
-        presentation.view = NSView()
+        let root = NSView()
+        let sidebar = NSVisualEffectView()
+        sidebar.material = .sidebar
+        sidebar.blendingMode = .behindWindow
+        let presentation = NSView()
+        contentPane = presentation
 
         let title = NSTextField(labelWithString: "GoldMine")
         title.font = .systemFont(ofSize: 20, weight: .semibold)
-        let subtitle = NSTextField(labelWithString: "只读报告看板")
+        let subtitle = NSTextField(labelWithString: "本地项目与报告")
         subtitle.textColor = .secondaryLabelColor
         let open = NSButton(title: "打开本地报告…", target: self, action: #selector(openReport))
         open.bezelStyle = .rounded
@@ -100,8 +158,14 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         list.drawsBackground = false
         table.backgroundColor = .clear
 
-        let left = stack([title, subtitle, list, open], spacing: 10)
-        pin(left, in: sidebar.view, inset: 16)
+        let add = NSButton(title: "添加本地项目…", target: self, action: #selector(chooseProject))
+        add.bezelStyle = .rounded
+        let settings = NSButton(title: "设置…", target: self, action: #selector(showSettings))
+        settings.bezelStyle = .rounded
+        settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        settings.imagePosition = .imageLeft
+        let left = stack([title, subtitle, list, add, open, settings], spacing: 10)
+        pin(left, in: sidebar, inset: 16)
         list.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true
 
         heading.font = .systemFont(ofSize: 30, weight: .semibold)
@@ -110,22 +174,45 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         separator.boxType = .separator
         let right = stack([heading, caption, separator, detail], spacing: 12)
         separator.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true
-        pin(right, in: presentation.view, inset: 24)
+        pin(right, in: presentation, inset: 24)
         detail.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true
 
-        let sideItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-        sideItem.minimumThickness = 210
-        sideItem.maximumThickness = 320
-        split.addSplitViewItem(sideItem)
-        split.addSplitViewItem(NSSplitViewItem(viewController: presentation))
-        let board = NSWindow(contentViewController: split)
-        board.setContentSize(NSSize(width: 1000, height: 665))
-        board.contentMinSize = NSSize(width: 700, height: 450)
-        board.title = "GoldMine 只读看板"
+        let divider = NSBox()
+        divider.boxType = .separator
+        for view in [sidebar, divider, presentation] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            sidebar.topAnchor.constraint(equalTo: root.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            sidebar.widthAnchor.constraint(equalToConstant: 248),
+            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            divider.topAnchor.constraint(equalTo: root.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            presentation.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            presentation.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            presentation.topAnchor.constraint(equalTo: root.topAnchor),
+            presentation.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        let available = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1100, height: 740)
+        let width = min(1100, available.width - 40)
+        let height = min(740, available.height - 56)
+        let frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let board = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                             backing: .buffered, defer: false)
+        board.contentView = root
+        board.contentMinSize = NSSize(width: min(760, width), height: min(490, height))
+        board.title = "GoldMine"
         board.delegate = self
         board.center()
         window = board
-        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        applyTheme(BoardTheme(rawValue: preferences.integer(forKey: themeKey)) ?? .system)
+        table.reloadData()
+        let launchPage = preferences.integer(forKey: launchPageKey)
+        selectRow(!smoke && (0...1).contains(launchPage) ? launchPage : 0)
     }
 
     private func stack(_ views: [NSView], spacing: CGFloat) -> NSStackView {
@@ -171,38 +258,71 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         detail.subviews.forEach { $0.removeFromSuperview() }
         preview = nil
         overviewRows.removeAll()
+        inspectedProject = nil
+        noteEditor = nil
+        findingList = nil
         switch item.content {
         case .overview(let stages): showOverview(stages)
+        case .findings(let entries):
+            let list = FindingList(entries)
+            findingList = list
+            pin(list.view, in: detail)
         case .report(let text, let markdown): showReport(text, markdown: markdown)
+        case .project(let id):
+            if let project = projects.first(where: { $0.id == id }) { showProject(project) }
+        case .linkedReport(let file):
+            do { showReport(try readReport(file), markdown: file.pathExtension.lowercased() == "md") }
+            catch { showReport("无法读取关联报告。文件可能已经移动或不可访问。", markdown: false) }
         }
     }
 
     private func showOverview(_ stages: [Stage]) {
-        let panel = NSScrollView()
-        panel.hasVerticalScroller = true
-        panel.drawsBackground = false
-        let document = NSView()
-        panel.documentView = document
-        let rows = stages.enumerated().map { index, stage in
+        let completed = stages.filter { $0.status == "已完成" }.count
+        let blocked = stages.filter { $0.status == "受阻" }.count
+        let summary = NSTextField(labelWithString: "完成 \(completed) / \(stages.count)    受阻 \(blocked)")
+        summary.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
+        summary.textColor = .secondaryLabelColor
+        let cards = stages.enumerated().map { index, stage -> NSView in
             let number = NSTextField(labelWithString: String(format: "%02d", index + 1))
-            number.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+            number.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             number.textColor = .secondaryLabelColor
-            let title = NSTextField(labelWithString: stage.name)
-            title.font = .systemFont(ofSize: 15, weight: .medium)
+            let title = NSTextField(wrappingLabelWithString: stage.name)
+            title.font = .systemFont(ofSize: 15, weight: .semibold)
             let status = NSTextField(labelWithString: stage.status)
             status.textColor = stage.status == "受阻" ? .systemOrange : .secondaryLabelColor
-            let row = NSStackView(views: [number, title, NSView(), status])
-            row.spacing = 14
-            row.alignment = .centerY
-            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 37).isActive = true
+            let card = NSBox()
+            card.boxType = .custom
+            card.cornerRadius = 9
+            card.borderColor = .separatorColor
+            card.fillColor = .controlBackgroundColor
+            let body = stack([number, title, status], spacing: 5)
+            card.contentView?.addSubview(body)
+            body.translatesAutoresizingMaskIntoConstraints = false
+            if let interior = card.contentView {
+                NSLayoutConstraint.activate([
+                    body.topAnchor.constraint(equalTo: interior.topAnchor, constant: 10),
+                    body.leadingAnchor.constraint(equalTo: interior.leadingAnchor, constant: 12),
+                    body.trailingAnchor.constraint(equalTo: interior.trailingAnchor, constant: -12),
+                    body.bottomAnchor.constraint(lessThanOrEqualTo: interior.bottomAnchor, constant: -10),
+                ])
+            }
+            card.heightAnchor.constraint(equalToConstant: 91).isActive = true
+            return card
+        }
+        overviewRows = cards
+        let rows = stride(from: 0, to: cards.count, by: 4).map { start -> NSStackView in
+            let row = NSStackView(views: Array(cards[start..<min(start + 4, cards.count)]))
+            row.spacing = 10
+            row.alignment = .top
+            row.distribution = .fillEqually
             return row
         }
-        overviewRows = rows
-        let stageList = stack(rows, spacing: 4)
-        pin(stageList, in: document, inset: 8)
-        document.widthAnchor.constraint(equalTo: panel.contentView.widthAnchor).isActive = true
-        for row in rows { row.widthAnchor.constraint(equalTo: stageList.widthAnchor).isActive = true }
-        pin(panel, in: detail)
+        let sampleLabel = NSTextField(wrappingLabelWithString: "此处展示内置示例的阶段状态。添加本地项目后，可在左侧查看实际文件清单和关联报告。")
+        sampleLabel.textColor = .secondaryLabelColor
+        let body = stack([summary] + rows + [sampleLabel, NSView()], spacing: 14)
+        pin(body, in: detail)
+        for row in rows { row.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
+        sampleLabel.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
     }
 
     private func showReport(_ text: String, markdown: Bool) {
@@ -227,10 +347,59 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let f = NSMenuItem(title: "文件", action: nil, keyEquivalent: "")
         f.submenu = file
         menu.addItem(f)
+        let preferencesItem = app.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",")
+        preferencesItem.target = self
+        app.addItem(.separator())
         app.addItem(withTitle: "退出 GoldMine", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let open = file.addItem(withTitle: "打开本地报告…", action: #selector(openReport), keyEquivalent: "o")
         open.target = self
+        let add = file.addItem(withTitle: "添加本地项目…", action: #selector(chooseProject), keyEquivalent: "i")
+        add.target = self
         NSApp.mainMenu = menu
+    }
+
+    private func applyTheme(_ theme: BoardTheme) {
+        window?.appearance = theme.appearance
+    }
+
+    @objc private func showSettings() {
+        guard let window, window.attachedSheet == nil else { return }
+        let dialog = NSAlert()
+        dialog.messageText = "设置"
+        dialog.informativeText = "这些设置仅用于这台 Mac 上的 GoldMine。"
+        dialog.addButton(withTitle: "应用")
+        dialog.addButton(withTitle: "取消")
+
+        let theme = NSPopUpButton()
+        theme.addItems(withTitles: BoardTheme.labels)
+        theme.selectItem(at: (BoardTheme(rawValue: preferences.integer(forKey: themeKey)) ?? .system).rawValue)
+        theme.setAccessibilityLabel("外观")
+        let landing = NSPopUpButton()
+        landing.addItems(withTitles: ["阶段概览", "候选问题"])
+        let landingValue = preferences.integer(forKey: launchPageKey)
+        landing.selectItem(at: (0...1).contains(landingValue) ? landingValue : 0)
+        landing.setAccessibilityLabel("启动页")
+        let location = NSTextField(wrappingLabelWithString:
+            "项目数据位置：\n" + (workspace?.file.deletingLastPathComponent().path ?? "尚未建立"))
+        location.textColor = .secondaryLabelColor
+        location.isSelectable = true
+        let preferencesView = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 132))
+        let rows = [
+            NSStackView(views: [NSTextField(labelWithString: "外观"), theme]),
+            NSStackView(views: [NSTextField(labelWithString: "启动页"), landing]),
+        ]
+        rows.forEach { $0.spacing = 12 }
+        let form = stack(rows + [location], spacing: 12)
+        pin(form, in: preferencesView)
+        location.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
+        dialog.accessoryView = preferencesView
+        dialog.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn,
+                  let appearance = BoardTheme(rawValue: theme.indexOfSelectedItem) else { return }
+            self.preferences.set(appearance.rawValue, forKey: self.themeKey)
+            self.preferences.set(landing.indexOfSelectedItem, forKey: self.launchPageKey)
+            self.applyTheme(appearance)
+        }
     }
 
     @objc private func openReport() {
@@ -249,7 +418,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
-    private func addReport(_ url: URL) throws {
+    private func readReport(_ url: URL) throws -> String {
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else {
             throw CocoaError(.fileReadUnsupportedScheme)
@@ -261,34 +430,237 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard data.count <= limit, let text = String(data: data, encoding: .utf8) else {
             throw CocoaError(.fileReadInapplicableStringEncoding)
         }
-        items.append(BoardItem(title: url.lastPathComponent, subtitle: "本地文件", icon: "doc.text",
-                               content: .report(text, markdown: url.pathExtension.lowercased() == "md")))
+        return text
+    }
+
+    private func addReport(_ url: URL) throws {
+        let text = try readReport(url)
+        reportFiles.append(BoardItem(title: url.lastPathComponent, subtitle: "本地文件", icon: "doc.text",
+                                     content: .report(text, markdown: url.pathExtension.lowercased() == "md")))
+        rebuildItems()
+        selectRow(items.count - 1)
+    }
+
+    private func rebuildItems() {
+        items = sampleItems
+        for project in projects {
+            items.append(BoardItem(title: project.title, subtitle: project.path, icon: "folder",
+                                   content: .project(project.id)))
+            for path in project.reportPaths {
+                let url = URL(fileURLWithPath: path)
+                items.append(BoardItem(title: "  " + url.lastPathComponent, subtitle: "关联报告 · " + project.title,
+                                       icon: "doc.text", content: .linkedReport(url)))
+            }
+        }
+        items.append(contentsOf: reportFiles)
         table.reloadData()
-        let index = items.count - 1
-        table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-        table.scrollRowToVisible(index)
+    }
+
+    private func selectRow(_ row: Int) {
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+        tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
+    }
+
+    private func selectProject(_ id: UUID) {
+        guard let index = items.firstIndex(where: {
+            if case .project(let candidate) = $0.content { return candidate == id }
+            return false
+        }) else { return }
+        selectRow(index)
+    }
+
+    private func updateWorkspace(_ next: [LocalProject]) throws {
+        guard let workspace else { throw CocoaError(.fileWriteUnknown) }
+        try workspace.save(next)
+        projects = next
+        rebuildItems()
+    }
+
+    private func recordProject(_ url: URL, inventory: FileInventory) throws {
+        let path = url.standardizedFileURL.path
+        var next = projects
+        let id: UUID
+        if let index = next.firstIndex(where: { $0.path == path }) {
+            next[index].inventory = inventory
+            id = next[index].id
+        } else {
+            id = UUID()
+            next.append(LocalProject(id: id, path: path, inventory: inventory))
+        }
+        try updateWorkspace(next)
+        selectProject(id)
+    }
+
+    @objc private func chooseProject() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        guard !scanning, panel.runModal() == .OK, let url = panel.url else { return }
+        scanProject(url)
+    }
+
+    private func scanProject(_ url: URL) {
+        guard !scanning else { return }
+        scanning = true
+        caption.stringValue = "正在清点：" + url.lastPathComponent
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try FileInventory.scan(url) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scanning = false
+                do { try self.recordProject(url, inventory: result.get()) }
+                catch {
+                    self.tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
+                    self.showError("无法读取项目目录或保存项目记录。")
+                }
+            }
+        }
+    }
+
+    private func showProject(_ project: LocalProject) {
+        inspectedProject = project.id
+        let count = project.inventory.fileCount
+        let summary = NSTextField(wrappingLabelWithString: "已统计 \(count) 个文件，展示 \(project.inventory.files.count) 条。"
+            + (project.inventory.complete ? "" : "清点未覆盖全部条目：达到上限或部分目录无法读取。"))
+        let tools = NSStackView(views: [
+            NSButton(title: "重新清点", target: self, action: #selector(rescanProject)),
+            NSButton(title: "关联本地报告…", target: self, action: #selector(attachReport)),
+        ])
+        tools.spacing = 10
+        let notes = NSTextView.scrollableTextView()
+        if let editor = notes.documentView as? NSTextView {
+            editor.string = project.note
+            editor.isRichText = false
+            editor.font = .systemFont(ofSize: 14)
+            editor.setAccessibilityLabel("项目备注")
+            noteEditor = editor
+        }
+        let files = NSTextView.scrollableTextView()
+        if let list = files.documentView as? NSTextView {
+            list.isEditable = false
+            list.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+            list.string = project.inventory.files.joined(separator: "\n")
+            list.setAccessibilityLabel("文件清单")
+        }
+        let panel = stack([
+            summary, tools, NSTextField(labelWithString: "项目备注"), notes,
+            NSButton(title: "保存备注", target: self, action: #selector(saveProjectNote)),
+            NSTextField(labelWithString: "文件清单"), files,
+        ], spacing: 8)
+        pin(panel, in: detail)
+        notes.heightAnchor.constraint(equalToConstant: 70).isActive = true
+        for view in [summary, notes, files] {
+            view.widthAnchor.constraint(equalTo: panel.widthAnchor).isActive = true
+        }
+    }
+
+    @objc private func rescanProject() {
+        guard let project = projects.first(where: { $0.id == inspectedProject }) else { return }
+        scanProject(URL(fileURLWithPath: project.path))
+    }
+
+    @objc private func saveProjectNote() {
+        guard let id = inspectedProject, let note = noteEditor?.string else { return }
+        do { try storeNote(note, for: id) }
+        catch { showError("无法保存项目备注。") }
+    }
+
+    private func storeNote(_ note: String, for id: UUID) throws {
+        guard note.utf8.count <= 65_536, let index = projects.firstIndex(where: { $0.id == id }) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        var next = projects
+        next[index].note = note
+        try updateWorkspace(next)
+        selectProject(id)
+    }
+
+    @objc private func attachReport() {
+        guard let id = inspectedProject else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.plainText, .json, .init(filenameExtension: "md") ?? .plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try linkReport(url, to: id) }
+        catch { showError("无法读取报告或保存关联。") }
+    }
+
+    private func linkReport(_ url: URL, to id: UUID) throws {
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        _ = try readReport(url)
+        let path = url.standardizedFileURL.path
+        var next = projects
+        if !next[index].reportPaths.contains(path) {
+            next[index].reportPaths.append(path)
+            try updateWorkspace(next)
+        }
+        selectProject(id)
+    }
+
+    private func showError(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
     }
 
     private func runSmoke() {
         do {
-            guard window?.isVisible == true, overviewRows.count == 8 else {
-                throw CocoaError(.fileReadCorruptFile)
+            guard window?.isVisible == true, overviewRows.count == 8,
+                  let pane = contentPane, pane.bounds.width >= 445 else {
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "窗口与阶段概览"])
             }
-            table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+            let activeAppearance = window?.appearance
+            applyTheme(.dark)
+            guard window?.appearance?.name == .darkAqua else {
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "深色外观"])
+            }
+            window?.appearance = activeAppearance
+            selectRow(1)
+            guard let findings = findingList, findings.visibleCount == 1 else {
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "候选问题表"])
+            }
+            findings.search.stringValue = "没有对应项目"
+            findings.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+            guard findings.visibleCount == 0 else {
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "候选搜索"])
+            }
+            selectRow(2)
             guard preview?.string.contains("固定展示记录") == true,
                   let index = CommandLine.arguments.firstIndex(of: "--self-test"),
                   CommandLine.arguments.indices.contains(index + 1) else {
-                throw CocoaError(.fileReadCorruptFile)
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "示例报告"])
             }
             try addReport(URL(fileURLWithPath: CommandLine.arguments[index + 1]))
-            guard table.numberOfRows == 4, preview?.isEditable == false,
+            guard table.numberOfRows == sampleItems.count + 1, preview?.isEditable == false,
                   preview?.string == "# 本地报告\n\n固定验证文字。\n" else {
-                throw CocoaError(.fileReadCorruptFile)
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "本地报告"])
+            }
+            let report = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+            let folder = report.deletingLastPathComponent().appendingPathComponent("project")
+            let inventory = try FileInventory.scan(folder)
+            guard inventory.complete, inventory.fileCount == 1, inventory.files == ["main.txt"] else {
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "文件清单"])
+            }
+            try recordProject(folder, inventory: inventory)
+            guard let project = projects.first, inspectedProject == project.id, noteEditor != nil else {
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "项目视图"])
+            }
+            try storeNote("固定项目备注", for: project.id)
+            try linkReport(report, to: project.id)
+            let saved = try workspace?.load()
+            guard saved?.first?.note == "固定项目备注", saved?.first?.reportPaths == [report.standardizedFileURL.path] else {
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "项目记录重读"])
+            }
+            selectRow(sampleItems.count + 1)
+            guard preview?.string.contains("固定验证文字") == true else {
+                throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "关联报告"])
             }
             print("原生窗口、示例报告和本地报告检查通过。")
+            print("项目导入、文件清点、报告关联和备注保存检查通过。")
             window?.performClose(nil)
         } catch {
-            fail("原生看板自检失败。")
+            fail("原生看板自检失败：\(error.localizedDescription)")
         }
     }
 

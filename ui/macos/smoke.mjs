@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -34,18 +34,27 @@ try {
   const report = path.join(root, 'report.md');
   const expected = '# 本地报告\n\n固定验证文字。\n';
   await writeFile(report, expected);
+  const project = path.join(root, 'project');
+  await mkdir(project);
+  await writeFile(path.join(project, 'main.txt'), '固定项目文件');
+  await writeFile(path.join(project, '.ignored'), '隐藏文件');
+  await symlink(report, path.join(project, 'external-report.md'));
   app = spawn(path.join(bundle, 'Contents/MacOS/GoldMine'), ['--self-test', report], {
     env: { HOME: root, PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exited = once(app, 'exit');
   deadline = setTimeout(() => app.kill('SIGKILL'), 55000);
   let reportChecked = false;
+  let projectChecked = false;
   for await (const line of createInterface({ input: app.stdout })) {
     console.log(line);
     reportChecked ||= line === '原生窗口、示例报告和本地报告检查通过。';
+    projectChecked ||= line === '项目导入、文件清点、报告关联和备注保存检查通过。';
   }
   assert.deepEqual(await exited, [0, null], '应用自检未正常退出');
-  assert.ok(reportChecked, '缺少窗口或报告验证记录');
+  assert.ok(reportChecked && projectChecked, '缺少界面、报告或项目验证记录');
+  assert.equal(await readFile(report, 'utf8'), expected);
+  assert.equal(await readFile(path.join(project, 'main.txt'), 'utf8'), '固定项目文件');
   console.log('安装镜像验证通过，原生应用已退出。');
 } finally {
   clearTimeout(deadline);

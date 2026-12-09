@@ -5,10 +5,10 @@
   <key>CFBundleExecutable</key><string>GoldMine</string>
   <key>CFBundleIdentifier</key><string>dev.mygoldmine.readonly-board</string>
   <key>CFBundleName</key><string>GoldMine</string>
-  <key>CFBundleDisplayName</key><string>GoldMine 只读看板</string>
+  <key>CFBundleDisplayName</key><string>GoldMine</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.2.0</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>0.3.2</string>
+  <key>CFBundleVersion</key><string>5</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
 </dict>

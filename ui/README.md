@@ -455,4 +455,4 @@ RSI 循环默认执行八轮完整 I—VIII，界面启动固定八轮。没有�
 
 从 `ui` 目录执行 `npm run test:system` 时，会构建界面并在临时目录启动实际接口服务，预置一个项目、一份报告、一条场景记录、文本日志和循环状态。浏览器使用单独的临时配置，测试结束后清理。此检查不需要模型凭据、真实审计批次或轨迹查看服务。浏览器位置可通过 `CHROME_BIN` 设置。使用 Node.js 20 时还需设置 `NODE_OPTIONS=--experimental-websocket`。
 
-使用苹果芯片（`Apple Silicon`）的 Mac 可使用独立的 macOS 原生只读版查看固定演示和手动选择的本地报告。构建、安装镜像验证与正式分发限制见 [macOS 只读看板](macos/README.md)。
+使用苹果芯片（`Apple Silicon`）的 Mac 可使用独立的 macOS 原生应用管理本地项目、清点文件并查看关联报告。构建、安装镜像验证与正式分发限制见 [macOS 只读看板](macos/README.md)。
