@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -25,6 +25,12 @@ try {
   await mkdir(path.dirname(bundle));
   run('ditto', [path.join(volume, 'GoldMine.app'), bundle]);
   run('codesign', ['--verify', '--deep', '--strict', bundle]);
+  const contents = path.join(bundle, 'Contents');
+  assert.deepEqual(await readdir(path.join(contents, 'MacOS')), ['GoldMine']);
+  assert.deepEqual(await readdir(path.join(contents, 'Resources')), ['snapshot.json']);
+  const libraries = spawnSync('otool', ['-L', path.join(contents, 'MacOS/GoldMine')], { encoding: 'utf8' });
+  assert.equal(libraries.status, 0);
+  assert.doesNotMatch(libraries.stdout, /WebKit|JavaScriptCore/);
   const report = path.join(root, 'report.md');
   const expected = '# 本地报告\n\n固定验证文字。\n';
   await writeFile(report, expected);
@@ -33,28 +39,14 @@ try {
   });
   const exited = once(app, 'exit');
   deadline = setTimeout(() => app.kill('SIGKILL'), 55000);
-  let address;
-  let readOnly;
   let reportChecked = false;
   for await (const line of createInterface({ input: app.stdout })) {
-    if (/^http:\/\/127\.0\.0\.1:\d+$/.test(line)) {
-      address = line;
-      readOnly = Promise.all([
-        fetch(address + '/api/health', { signal: AbortSignal.timeout(3000) }),
-        fetch(address + '/api/targets/import', { method: 'POST', signal: AbortSignal.timeout(3000) }),
-        fetch(address + '/api/stage-models', { signal: AbortSignal.timeout(3000) }),
-      ]).then(responses => responses.map(response => response.status)).catch(error => error);
-    } else {
-      console.log(line);
-      reportChecked ||= line === '浏览器报告预览和本地文件查看通过。';
-    }
+    console.log(line);
+    reportChecked ||= line === '原生窗口、示例报告和本地报告检查通过。';
   }
   assert.deepEqual(await exited, [0, null], '应用自检未正常退出');
-  assert.ok(address && reportChecked, '缺少启动或报告验证记录');
-  assert.deepEqual(await readOnly, [200, 405, 404]);
-  await assert.rejects(fetch(address + '/api/health', { signal: AbortSignal.timeout(2000) }),
-    error => error.cause?.code === 'ECONNREFUSED');
-  console.log('安装镜像验证通过，退出后本机服务已关闭。');
+  assert.ok(reportChecked, '缺少窗口或报告验证记录');
+  console.log('安装镜像验证通过，原生应用已退出。');
 } finally {
   clearTimeout(deadline);
   if (app?.pid && app.exitCode === null && app.signalCode === null) {

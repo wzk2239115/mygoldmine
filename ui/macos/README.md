@@ -1,12 +1,12 @@
 # `Apple Silicon` 只读看板试用版
 
-挂载安装镜像，将 `GoldMine.app` 拖到“应用程序”，再启动应用。主窗口展示随包附带的固定演示数据。通过“文件 → 打开报告”选择本机 UTF-8 文本、Markdown 或 JSON 文件，应用会在独立窗口以文本方式展示，单个文件最多读取 5 MiB。退出应用会关闭本机只读服务。
+挂载安装镜像，将 `GoldMine.app` 拖到“应用程序”，再启动应用。原生窗口左侧列出内置示例和本次打开的报告，右侧显示阶段概览、报告正文或报告数据。通过“文件 → 打开本地报告”或 `⌘O` 选择本机 UTF-8 文本、Markdown 或 JSON 文件。报告以可选择和复制的文本展示，单个文件最多读取 5 MiB。
 
-应用附带界面静态资源、固定接口快照和运行时。它只监听本机回环地址，不带审计或模型执行入口。打开本地报告不会写入看板、上传文件或加载报告中的网络资源。浏览器演示和本地文本查看不需要安装 Python 或 Node.js。
+应用使用 macOS 原生视图。安装包只带应用执行文件和固定演示数据，运行时不启动浏览器或本机接口服务，也不需要 Node.js、Python 或模型凭据。打开报告只读取你选择的本地文件，重开应用后需重新选择。
 
 ## 构建与验证
 
-在 `Apple Silicon` Mac 上安装 Xcode 命令行工具和 Node.js 24.14.0。打包默认从 `Node.js` 发行目录读取许可证。若安装路径不同，可用 `NODE_DISTRIBUTION_LICENSE` 指定与所用发行版本对应的文件。
+在 `Apple Silicon` Mac 上安装 Xcode 命令行工具和 Node.js 24.14.0。Node.js 只用于构建和测试。
 
 ```bash
 npm ci --prefix ui
@@ -15,7 +15,7 @@ node ui/macos/package.mjs "$HOME/Downloads/GoldMine-ReadOnly-arm64.dmg"
 node ui/macos/smoke.mjs "$HOME/Downloads/GoldMine-ReadOnly-arm64.dmg"
 ```
 
-`GitHub Actions` 在相关拉取请求、手动执行或推送 `macos-preview-*` 标签时构建镜像。任务先复用固定数据浏览器测试，再挂载镜像检查应用启动、内置报告预览、读取本地报告和退出后端口关闭。测试通过后上传镜像和 SHA-256 摘要作为工作流产物。第一版只构建 `Apple Silicon`，已验证的版本见交付记录。
+`GitHub Actions` 在相关拉取请求、手动执行或推送 `macos-preview-*` 标签时构建镜像。任务先复用固定数据浏览器测试，再挂载镜像检查应用启动、原生窗口、内置报告预览、读取本地报告和退出。安装包也会检查是否误带网页运行时。测试通过后上传镜像和 SHA-256 摘要作为工作流产物。第一版只构建 `Apple Silicon`，原生试用版已在 macOS 15.6 上验证。
 
 ## 正式分发所需配置
 

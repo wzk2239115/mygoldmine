@@ -131,7 +131,7 @@ export default function AgenticTraceDrawer({ project, runId, node: initialNode, 
           ) : null}
           {node.workflowOnly ? <p className="agentic-trace-subtitle">整条流程的只读调度会话，不计入01—08节点执行轨迹。</p> : node.retrySupported === false ? <div className="agentic-retry-unavailable" role="note">
             <strong>此节点暂不支持单独重跑</strong><span>请使用项目的“重新审计”入口。</span>
-          </div> : <div className="agentic-trace-picker" data-board-write>
+          </div> : <div className="agentic-trace-picker">
             <button type="button" className="button" disabled={retrying || Boolean(node.retryReason) || node.retryReason === undefined} title={node.retryReason || '复用已有输入，仅重新执行当前节点'} onClick={restartNode}>
               {retrying ? '正在提交…' : node.retryReason === '此节点正在重跑' ? '正在重跑…' : node.retryReason ? '暂时无法重跑' : '重新运行此节点'}
             </button>
@@ -165,7 +165,7 @@ export default function AgenticTraceDrawer({ project, runId, node: initialNode, 
         {!node.workflowOnly ? <nav className="node-detail-actions" aria-label="节点内容">
           <button type="button" className="traj-button" aria-pressed={panel==='overview'} onClick={backToMembers}>{node.id==='learner'?'本轮学习':'节点概览'}</button>
           <button type="button" className="traj-button" aria-pressed={panel==='trace'} disabled={!traces.length} onClick={()=>selectHistory(node.repair?.traceId || traces[0]?.id)}>查看执行轨迹</button>
-          <button type="button" className="traj-button" data-board-artifacts="" aria-pressed={panel==='artifacts'} onClick={()=>{setArtifactId('');setPanel('artifacts');setSelection(initialTaskSelection(node));}}>查看产物</button>
+          <button type="button" className="traj-button" aria-pressed={panel==='artifacts'} onClick={()=>{setArtifactId('');setPanel('artifacts');setSelection(initialTaskSelection(node));}}>查看产物</button>
         </nav> : null}
         <CandidateFlow flow={node.flow} />
         {node.id === 'orchestrator' ? <JevTriage triage={node.triage} /> : null}

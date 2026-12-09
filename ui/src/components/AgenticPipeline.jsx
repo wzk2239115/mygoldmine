@@ -88,7 +88,7 @@ export default function AgenticPipeline({ project, runId: defaultRunId, reportRu
         </div>
         <div className="agentic-pipeline-summary">
           {data?.workflow?.traces?.length ? <button type="button" className="cycle-control" title="查看整条流程的调度会话，不计入节点轨迹" onClick={()=>setSelectedNode({id:'workflow',title:'工作流调度',agent:'pipeline-coordinator',workflowOnly:true,status:data.workflow.status,traces:data.workflow.traces,retrySupported:false})}>工作流调度</button> : null}
-          <button type="button" className="cycle-control" data-board-write onClick={controlCycle} disabled={cycleBusy || !project || (!cycleLive && (projectLive || retryLive)) || data?.cycle?.stopRequested}
+          <button type="button" className="cycle-control" onClick={controlCycle} disabled={cycleBusy || !project || (!cycleLive && (projectLive || retryLive)) || data?.cycle?.stopRequested}
             title={cycleLive?'当前轮结束后停止，不打断正在执行的阶段':'执行 8 轮 I—VIII，每轮间隔五分钟；无新奖励仍继续，工作流失败时停止'}>
             {data?.cycle?.stopRequested?'本轮结束后停止':cycleLive?'停止连续循环':'启动 8 轮 RSI'}
           </button>
