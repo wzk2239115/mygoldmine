@@ -1,10 +1,11 @@
 import Foundation
 
 enum ChangeReviewError: LocalizedError {
-    case notRepository, invalidRevision(String), unavailableParent, commandFailed, timeout, oversized, malformed
+    case missingGit, notRepository, invalidRevision(String), unavailableParent, commandFailed, timeout, oversized, malformed
 
     var errorDescription: String? {
         switch self {
+        case .missingGit: return "查看代码变更需要苹果命令行工具。安装后重新打开代码变更窗口。"
         case .notRepository: return "请选择 Git 仓库的顶层目录。"
         case .invalidRevision(let revision): return "找不到本地提交：\(revision)"
         case .unavailableParent: return "本机缺少该提交的父版本，请先准备完整历史。"
@@ -42,10 +43,16 @@ struct CommitComparison {
 
 struct GitChanges {
     let root: URL
-    private let executable = URL(fileURLWithPath: "/usr/bin/git")
+    private let executable: URL?
     private let limit = 4 * 1024 * 1024
 
+    init(root: URL) {
+        self.root = root
+        self.executable = MacDependencies.selectedGit()
+    }
+
     private func run(_ arguments: [String]) throws -> Data {
+        guard let executable else { throw ChangeReviewError.missingGit }
         let process = Process()
         let pipe = Pipe()
         process.executableURL = executable

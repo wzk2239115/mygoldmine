@@ -384,15 +384,20 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             "项目数据位置：\n" + (workspace?.file.deletingLastPathComponent().path ?? "尚未建立"))
         location.textColor = .secondaryLabelColor
         location.isSelectable = true
-        let preferencesView = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 132))
+        let dependency = NSTextField(wrappingLabelWithString: MacDependencies.selectedGit() != nil
+            ? "代码变更：系统版本工具可用。"
+            : "代码变更：缺少苹果命令行工具。项目和报告仍可打开。")
+        dependency.textColor = .secondaryLabelColor
+        let preferencesView = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 174))
         let rows = [
             NSStackView(views: [NSTextField(labelWithString: "外观"), theme]),
             NSStackView(views: [NSTextField(labelWithString: "启动页"), landing]),
         ]
         rows.forEach { $0.spacing = 12 }
-        let form = stack(rows + [location], spacing: 12)
+        let form = stack(rows + [location, dependency], spacing: 12)
         pin(form, in: preferencesView)
         location.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
+        dependency.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
         dialog.accessoryView = preferencesView
         dialog.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn,
@@ -665,6 +670,10 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             selectRow(sampleItems.count + 1)
             guard preview?.string.contains("固定验证文字") == true else {
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "关联报告"])
+            }
+            guard MacDependencies.selectedGit() != nil, MacDependencies.git(in: folder) == nil else {
+                throw NSError(domain: "GoldMineSmoke", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "系统版本工具检测不符"])
             }
             let git = GitChanges(root: folder)
             let comparison = try git.compare(target: "HEAD")
