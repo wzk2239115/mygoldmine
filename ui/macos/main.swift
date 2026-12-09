@@ -678,6 +678,13 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             let git = GitChanges(root: folder)
             let comparison = try git.compare(target: "HEAD")
             let history = try git.recentCommits()
+            let branches = try git.localBranches()
+            guard let olderBranch = branches.first(where: { $0.name == "older-history" }),
+                  branches.filter(\.current).count == 1,
+                  try git.recentCommits(branch: olderBranch).map(\.subject) == ["initial fixture"] else {
+                throw NSError(domain: "GoldMineSmoke", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "本地分支历史不符"])
+            }
             let explicit = try git.compare(target: "HEAD", base: "HEAD~1")
             let initial = try git.compare(target: "HEAD~1")
             let diff = try git.patch(comparison, path: "main.txt")

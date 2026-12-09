@@ -44,6 +44,7 @@ try {
   await writeFile(path.join(project, 'main.txt'), '初始项目文件');
   git('add', '--', 'main.txt');
   git('commit', '-q', '-m', 'initial fixture');
+  git('branch', 'older-history');
   await writeFile(path.join(project, 'main.txt'), '固定项目文件');
   git('add', '--', 'main.txt');
   git('commit', '-q', '-m', 'updated fixture');

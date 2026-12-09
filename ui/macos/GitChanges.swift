@@ -35,6 +35,12 @@ struct ChangedFile {
     }
 }
 
+struct LocalBranch {
+    let reference: String
+    let name: String
+    let current: Bool
+}
+
 struct RecentCommit {
     let id: String
     let date: String
@@ -125,17 +131,39 @@ struct GitChanges {
                 == root.resolvingSymlinksInPath().path else { throw ChangeReviewError.notRepository }
     }
 
-    // Walk only local history reachable from the current checkout.
-    func recentCommits() throws -> [RecentCommit] {
+    func localBranches() throws -> [LocalBranch] {
+        try checkRoot()
+        let output = try run([
+            "for-each-ref", "--sort=refname", "--format=%(refname)%00%(refname:strip=2)%00%(HEAD)", "refs/heads/",
+        ])
+        return try output.split(separator: 10).compactMap { row in
+            let parts = row.split(separator: 0, omittingEmptySubsequences: false)
+            guard parts.count == 3 else { throw ChangeReviewError.malformed }
+            guard let reference = String(bytes: parts[0], encoding: .utf8),
+                  let name = String(bytes: parts[1], encoding: .utf8) else { return nil }
+            guard reference == "refs/heads/" + name else { throw ChangeReviewError.malformed }
+            return LocalBranch(reference: reference, name: name, current: parts[2].first == 42)
+        }
+    }
+
+    // Walk only history reachable from the selected local branch or checkout.
+    func recentCommits(branch: LocalBranch? = nil) throws -> [RecentCommit] {
         try checkRoot()
         let head: String
-        do { head = try resolve("HEAD") }
-        catch ChangeReviewError.invalidRevision {
-            let symbolic = try run(["symbolic-ref", "--quiet", "HEAD"])
-            let ref = String(decoding: symbolic, as: UTF8.self).trimmingCharacters(in: .newlines)
-            do { _ = try run(["show-ref", "--verify", "--quiet", ref]) }
-            catch ChangeReviewError.commandFailed { return [] }
-            throw ChangeReviewError.invalidRevision("HEAD")
+        if let branch {
+            guard branch.reference == "refs/heads/" + branch.name else {
+                throw ChangeReviewError.invalidRevision(branch.name)
+            }
+            head = try resolve(branch.reference)
+        } else {
+            do { head = try resolve("HEAD") }
+            catch ChangeReviewError.invalidRevision {
+                let symbolic = try run(["symbolic-ref", "--quiet", "HEAD"])
+                let ref = String(decoding: symbolic, as: UTF8.self).trimmingCharacters(in: .newlines)
+                do { _ = try run(["show-ref", "--verify", "--quiet", ref]) }
+                catch ChangeReviewError.commandFailed { return [] }
+                throw ChangeReviewError.invalidRevision("HEAD")
+            }
         }
         let output = try run([
             "log", "--max-count=40", "--no-notes", "--no-show-signature",

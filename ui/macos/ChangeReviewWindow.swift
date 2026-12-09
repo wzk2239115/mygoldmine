@@ -8,8 +8,11 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
     private let target = NSTextField(string: "HEAD")
     private let basePicker = NSPopUpButton()
     private let targetPicker = NSPopUpButton()
+    private let branchPicker = NSPopUpButton()
+    private var branches: [LocalBranch] = []
+    private var historyGeneration = UUID()
     private let historyStatus = NSTextField(wrappingLabelWithString: "")
-    private lazy var refresh = NSButton(title: "刷新提交", target: self, action: #selector(loadHistory))
+    private lazy var refresh = NSButton(title: "刷新提交", target: self, action: #selector(refreshBranches))
     private let status = NSTextField(wrappingLabelWithString: "输入本地提交编号、分支或标签。")
     private let table = NSTableView()
     private let patch: NSTextView
@@ -40,7 +43,16 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         configurePicker(basePicker, label: "从本地提交选择起始版本")
         configurePicker(targetPicker, label: "从本地提交选择目标版本")
         updateMode()
-        let picks = NSStackView(views: [basePicker, targetPicker, refresh])
+        branchPicker.target = self
+        branchPicker.action = #selector(selectBranch)
+        branchPicker.setAccessibilityLabel("提交列表的本地分支")
+        branchPicker.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let branchControls = NSStackView(views: [
+            NSTextField(labelWithString: "提交来源"), branchPicker, refresh,
+        ])
+        branchControls.alignment = .centerY
+        branchControls.spacing = 8
+        let picks = NSStackView(views: [basePicker, targetPicker])
         picks.alignment = .centerY
         picks.spacing = 8
         historyStatus.textColor = .secondaryLabelColor
@@ -80,7 +92,7 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         editor.borderType = .bezelBorder
         status.textColor = .secondaryLabelColor
 
-        let layout = NSStackView(views: [controls, picks, historyStatus, status, files, editor])
+        let layout = NSStackView(views: [controls, branchControls, picks, historyStatus, status, files, editor])
         layout.orientation = .vertical
         layout.alignment = .leading
         layout.spacing = 10
@@ -93,12 +105,12 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
             layout.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
             layout.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
         ])
-        for view in [controls, picks, historyStatus, status, files, editor] {
+        for view in [controls, branchControls, picks, historyStatus, status, files, editor] {
             view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
         }
         window.contentView = root
         window.center()
-        loadHistory()
+        refreshBranches()
     }
 
     private func configurePicker(_ picker: NSPopUpButton, label: String) {
@@ -113,20 +125,63 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         basePicker.isEnabled = base.isEnabled && basePicker.numberOfItems > 1
     }
 
-    @objc private func loadHistory() {
+    @objc private func refreshBranches() {
+        let previous = selectedBranch()?.reference
+        let token = UUID()
+        historyGeneration = token
+        branchPicker.isEnabled = false
         refresh.isEnabled = false
-        historyStatus.stringValue = "正在读取最近的本地提交…"
+        populate([])
+        historyStatus.stringValue = "正在读取本地分支…"
         DispatchQueue.global(qos: .userInitiated).async { [reader, weak self] in
-            let result = Result { try reader.recentCommits() }
+            let result = Result { try reader.localBranches() }
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, historyGeneration == token else { return }
                 refresh.isEnabled = true
+                switch result {
+                case .success(let choices):
+                    branches = choices
+                    branchPicker.removeAllItems()
+                    branchPicker.addItem(withTitle: "当前检出位置")
+                    for (index, branch) in choices.enumerated() {
+                        let label = "分支：" + branch.name + (branch.current ? " · 当前" : "")
+                        branchPicker.addItem(withTitle: label)
+                        branchPicker.lastItem?.tag = index + 1
+                    }
+                    let previousIndex = choices.firstIndex { $0.reference == previous }
+                    branchPicker.selectItem(at: previousIndex.map { $0 + 1 } ?? 0)
+                    branchPicker.isEnabled = true
+                    selectBranch()
+                case .failure(let error):
+                    branches = []
+                    branchPicker.removeAllItems()
+                    historyStatus.stringValue = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func selectedBranch() -> LocalBranch? {
+        let index = (branchPicker.selectedItem?.tag ?? 0) - 1
+        return branches.indices.contains(index) ? branches[index] : nil
+    }
+
+    @objc private func selectBranch() {
+        let branch = selectedBranch()
+        let token = UUID()
+        historyGeneration = token
+        populate([])
+        historyStatus.stringValue = "正在读取所选分支的提交…"
+        DispatchQueue.global(qos: .userInitiated).async { [reader, weak self] in
+            let result = Result { try reader.recentCommits(branch: branch) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, historyGeneration == token else { return }
                 switch result {
                 case .success(let commits):
                     populate(commits)
                     historyStatus.stringValue = commits.isEmpty
-                        ? "当前分支还没有提交。"
-                        : "展示最近 \(commits.count) 个提交。也可以直接输入本地分支、标签或提交编号。"
+                        ? "所选位置还没有提交。"
+                        : "展示最近 \(commits.count) 个提交。点选后填入版本，也可直接输入。"
                 case .failure(let error):
                     populate([])
                     historyStatus.stringValue = error.localizedDescription
