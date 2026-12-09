@@ -354,9 +354,9 @@ def summarize(root, project, version):
     ]
     for group in groups.values():
         intent = group["intent"] or {}
-        bounds = ", ".join(f"{x['start']}-{x['end']}" for x in group["ranges"])
+        bounds = ", ".join(f"{x['start']}-{x['end']}" for x in group["ranges"]) or "未知范围"
         lines.append(
-            f"- `{group['file'] or '未知位置'}`（{group['kind']}，{bounds or '未知范围'}）："
+            f"- `{group['file'] or '未知位置'}`（{group['kind']}，{bounds}）："
             f"{intent.get('AUDIT_INTENT', '未关联意图')}；"
             f"假设：{intent.get('HYPOTHESIS', '未登记')}"
         )

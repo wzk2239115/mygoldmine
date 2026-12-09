@@ -86,7 +86,7 @@
 
 案例：`knowledge/cases/deepseek-harness/2026-11-02-static-audit.md`。本轮记录 11 条候选问题、5 条待核实假设和 21 条排除记录，没有已确认项。
 
-- **INFRA-CONFIG-001（high，requires-config）**：`.env` 可注入 `GIT_CONFIG_PARAMETERS` 的残留面。启动层 `BOOTSTRAP_NAMES` 只拒绝 `GIT_CONFIG_GLOBAL/SYSTEM/COUNT`，漏了 `GIT_CONFIG_PARAMETERS`；`scrubbedParentEnv` 也只按 KEY/PASSWORD/SECRET/TOKEN 与 `DSH_` 过滤，不剥 `GIT_*`。该变量透传给未沙箱 git 子进程，被解析为可执行外部命令的配置键。**workspace-changes 每轮 turn/start 自动 git 快照是稳定触发点**；`GIT_CONFIG_COUNT=0` 不能抑制 PARAMETERS。次要 触发点：plugin-manager `git ls-remote`。修复：把 `GIT_CONFIG_PARAMETERS` 及相关 `GIT_*` 加入拒绝名单并在 git spawn 处清空。
+- **INFRA-CONFIG-001（high，requires-config）**：`.env` 可注入 `GIT_CONFIG_PARAMETERS` 的残留面。启动层 `BOOTSTRAP_NAMES` 只拒绝 `GIT_CONFIG_GLOBAL/SYSTEM/COUNT`，漏了 `GIT_CONFIG_PARAMETERS`；`scrubbedParentEnv` 也只按 KEY/PASSWORD/SECRET/TOKEN 与 `DSH_` 过滤，不剥 `GIT_*`。该变量透传给未沙箱 git 子进程，被解析为可执行外部命令的配置键。**workspace-changes 每轮 turn/start 自动 git 快照是稳定触发点**；`GIT_CONFIG_COUNT=0` 不能抑制 PARAMETERS。次要触发点：plugin-manager `git ls-remote`。修复：把 `GIT_CONFIG_PARAMETERS` 及相关 `GIT_*` 加入拒绝名单并在启动 Git 子进程前清除这些变量。
 - **INFRA-FS-001（medium，default）**：读路径无工作区围栏。`tool-fs` 的 `read/read_image`、`workspaceFiles.read/readBytes/stat`、`/api/file` 均无前缀校验；fs-sandbox 只围栏写。真实影响依赖提示词注入后数据外泄（读授权 ≠ 围栏）。**更正**：知识库旧“文件读取有工作区前缀校验”说法错误。
 - **INFRA-MCP-001（medium，requires-config）**：MCP 内容无不可信标注。instructions、工具结果文本、resource 渲染原样进入 systemPrompt/上下文；未复用 web 工具的 `EXTERNAL_WEB_CONTENT_NOTICE`。
 - **INFRA-MCP-002（medium，requires-config）**：MCP 结构定义与结果缺少上限。inputSchema/description 原样透传、无字节/数量上限，单条结果无统一字节上限；只有 `output.schema` 使用 `assertSupportedJsonSchema`。

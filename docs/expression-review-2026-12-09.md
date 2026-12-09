@@ -271,3 +271,10 @@
 | `knowledge/projects/deepseek-harness.md:89` | `git spawn` | 原段保留的进程调用术语 |
 | `ui/src/components/ArchitectureView.jsx:387` | `Go cgo` | 架构说明中的语言和组件名称 |
 | `ui/src/components/ArchitectureView.jsx:387` | `Python C` | 架构说明中的语言和组件名称 |
+
+
+## 后续清理
+
+在加入本地分支浏览的同一轮中，按现有基线复扫并清理六处候选。调整了界面上两处语言扩展的写法、知识说明中的子进程措辞，以及三处分隔表达式和用户错误说明的位置。未改历史报告、直接引语、公式、基线或扫描规则。
+
+两版扫描仍会报告技术标识和保留的历史材料。当前相对原基线有 145 条候选，快速检查在表达步骤仍返回失败。

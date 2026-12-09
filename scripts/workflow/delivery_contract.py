@@ -12,6 +12,7 @@ from pathlib import Path
 
 
 def report_project(report, expected=None):
+    project_label = expected or "有效项目标识"
     values = []
     if isinstance(report, dict):
         if "project" in report:
@@ -24,12 +25,12 @@ def report_project(report, expected=None):
             r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", value
         ):
             raise ValueError(
-                f"报告项目编号必须为 {expected or '有效项目标识'}，{field} 字段无效；"
+                f"报告项目编号必须为 {project_label}，{field} 字段无效；"
                 "显示名称应写入 project_name"
             )
     if not values:
         raise ValueError(
-            f"报告项目编号必须为 {expected or '有效项目标识'}，缺少 project 或 metadata.project_id"
+            f"报告项目编号必须为 {project_label}，缺少 project 或 metadata.project_id"
         )
     if len({value for _, value in values}) != 1:
         raise ValueError("报告项目编号冲突：project 与 metadata.project_id 必须一致")
