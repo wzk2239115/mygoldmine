@@ -36,7 +36,17 @@ try {
   await writeFile(report, expected);
   const project = path.join(root, 'project');
   await mkdir(project);
+  function git(...args) {
+    run('/usr/bin/git', ['-C', project, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Fixture',
+      '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgSign=false', ...args]);
+  }
+  git('init', '-q');
+  await writeFile(path.join(project, 'main.txt'), '初始项目文件');
+  git('add', '--', 'main.txt');
+  git('commit', '-q', '-m', 'initial fixture');
   await writeFile(path.join(project, 'main.txt'), '固定项目文件');
+  git('add', '--', 'main.txt');
+  git('commit', '-q', '-m', 'updated fixture');
   await writeFile(path.join(project, '.ignored'), '隐藏文件');
   await symlink(report, path.join(project, 'external-report.md'));
   app = spawn(path.join(bundle, 'Contents/MacOS/GoldMine'), ['--self-test', report], {
@@ -46,13 +56,15 @@ try {
   deadline = setTimeout(() => app.kill('SIGKILL'), 55000);
   let reportChecked = false;
   let projectChecked = false;
+  let changesChecked = false;
   for await (const line of createInterface({ input: app.stdout })) {
     console.log(line);
     reportChecked ||= line === '原生窗口、示例报告和本地报告检查通过。';
     projectChecked ||= line === '项目导入、文件清点、报告关联和备注保存检查通过。';
+    changesChecked ||= line === '提交、版本比较及文件差异检查通过。';
   }
   assert.deepEqual(await exited, [0, null], '应用自检未正常退出');
-  assert.ok(reportChecked && projectChecked, '缺少界面、报告或项目验证记录');
+  assert.ok(reportChecked && projectChecked && changesChecked, '缺少界面、报告、项目或代码变更验证记录');
   assert.equal(await readFile(report, 'utf8'), expected);
   assert.equal(await readFile(path.join(project, 'main.txt'), 'utf8'), '固定项目文件');
   console.log('安装镜像验证通过，原生应用已退出。');

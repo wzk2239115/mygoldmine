@@ -70,6 +70,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var projects: [LocalProject] = []
     private var workspace: Workspace?
     private var reportFiles: [BoardItem] = []
+    private var changeWindow: ChangeReviewWindow?
     private var inspectedProject: UUID?
     private var noteEditor: NSTextView?
     private var scanning = false
@@ -525,6 +526,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             + (project.inventory.complete ? "" : "清点未覆盖全部条目：达到上限或部分目录无法读取。"))
         let tools = NSStackView(views: [
             NSButton(title: "重新清点", target: self, action: #selector(rescanProject)),
+            NSButton(title: "查看代码变更…", target: self, action: #selector(showChangeReview)),
             NSButton(title: "关联本地报告…", target: self, action: #selector(attachReport)),
         ])
         tools.spacing = 10
@@ -553,6 +555,14 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         for view in [summary, notes, files] {
             view.widthAnchor.constraint(equalTo: panel.widthAnchor).isActive = true
         }
+    }
+
+    @objc private func showChangeReview() {
+        guard let project = projects.first(where: { $0.id == inspectedProject }) else { return }
+        changeWindow?.window.close()
+        let review = ChangeReviewWindow(project: project)
+        changeWindow = review
+        review.window.makeKeyAndOrderFront(nil)
     }
 
     @objc private func rescanProject() {
@@ -656,6 +666,32 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             guard preview?.string.contains("固定验证文字") == true else {
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "关联报告"])
             }
+            let git = GitChanges(root: folder)
+            let comparison = try git.compare(target: "HEAD")
+            let explicit = try git.compare(target: "HEAD", base: "HEAD~1")
+            let initial = try git.compare(target: "HEAD~1")
+            let diff = try git.patch(comparison, path: "main.txt")
+            guard comparison.target == explicit.target, comparison.base == explicit.base,
+                  initial.base == nil, initial.files.first?.status == "A",
+                  comparison.files.count == 1, comparison.files.first?.path == "main.txt",
+                  comparison.files.first?.added == 1, comparison.files.first?.removed == 1,
+                  diff.contains("-初始项目文件"), diff.contains("+固定项目文件") else {
+                throw NSError(domain: "GoldMineSmoke", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "提交范围或文件差异不符"])
+            }
+            do {
+                _ = try git.compare(target: "--help")
+                throw NSError(domain: "GoldMineSmoke", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "无效提交没有被拒绝"])
+            } catch ChangeReviewError.invalidRevision { }
+            selectProject(project.id)
+            showChangeReview()
+            guard changeWindow?.window.isVisible == true else {
+                throw NSError(domain: "GoldMineSmoke", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "无法打开代码变更窗口"])
+            }
+            changeWindow?.window.close()
+            print("提交、版本比较及文件差异检查通过。")
             print("原生窗口、示例报告和本地报告检查通过。")
             print("项目导入、文件清点、报告关联和备注保存检查通过。")
             window?.performClose(nil)

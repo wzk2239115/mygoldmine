@@ -1,0 +1,166 @@
+import Foundation
+
+enum ChangeReviewError: LocalizedError {
+    case notRepository, invalidRevision(String), unavailableParent, commandFailed, timeout, oversized, malformed
+
+    var errorDescription: String? {
+        switch self {
+        case .notRepository: return "请选择 Git 仓库的顶层目录。"
+        case .invalidRevision(let revision): return "找不到本地提交：\(revision)"
+        case .unavailableParent: return "本机缺少该提交的父版本，请先准备完整历史。"
+        case .commandFailed: return "无法读取本地 Git 数据，请检查仓库及系统 Git。"
+        case .timeout: return "读取 Git 数据超时，请缩小比较范围。"
+        case .oversized: return "变更超过预览上限，请缩小比较范围。"
+        case .malformed: return "无法解析 Git 返回的变更记录。"
+        }
+    }
+}
+
+struct ChangedFile {
+    let path: String
+    let validPath: String?
+    let status: String
+    let added: Int?
+    let removed: Int?
+
+    var statusLabel: String {
+        switch status {
+        case "A": return "新增"
+        case "D": return "删除"
+        case "M": return "修改"
+        case "T": return "类型变化"
+        default: return status
+        }
+    }
+}
+
+struct CommitComparison {
+    let base: String?
+    let target: String
+    let files: [ChangedFile]
+}
+
+struct GitChanges {
+    let root: URL
+    private let executable = URL(fileURLWithPath: "/usr/bin/git")
+    private let limit = 4 * 1024 * 1024
+
+    private func run(_ arguments: [String]) throws -> Data {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = executable
+        process.currentDirectoryURL = root
+        process.arguments = [
+            "--no-pager", "--literal-pathspecs",
+            "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+            "-c", "core.attributesFile=/dev/null", "-c", "color.ui=false",
+        ] + arguments
+        process.environment = [
+            "PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1",
+            "GIT_ALLOW_PROTOCOL": "",
+        ]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
+        do { try process.run() } catch { throw ChangeReviewError.commandFailed }
+        let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: watchdog)
+        defer {
+            watchdog.cancel()
+            try? pipe.fileHandleForReading.close()
+        }
+        var output = Data()
+        while let chunk = try pipe.fileHandleForReading.read(upToCount: 32 * 1024), !chunk.isEmpty {
+            if output.count + chunk.count > limit {
+                if process.isRunning { process.terminate() }
+                throw ChangeReviewError.oversized
+            }
+            output.append(chunk)
+        }
+        guard finished.wait(timeout: .now() + 2) == .success else { throw ChangeReviewError.timeout }
+        if process.terminationReason == .uncaughtSignal { throw ChangeReviewError.timeout }
+        guard process.terminationStatus == 0 else { throw ChangeReviewError.commandFailed }
+        return output
+    }
+
+    private func resolve(_ input: String) throws -> String {
+        let revision = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !revision.isEmpty, revision.utf8.count <= 256,
+              !revision.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            throw ChangeReviewError.invalidRevision(revision)
+        }
+        let result: Data
+        do { result = try run(["rev-parse", "--verify", "--end-of-options", revision + "^{commit}"]) }
+        catch ChangeReviewError.commandFailed { throw ChangeReviewError.invalidRevision(revision) }
+        let sha = String(decoding: result, as: UTF8.self).trimmingCharacters(in: .newlines)
+        guard sha.range(of: "^([0-9a-f]{40}|[0-9a-f]{64})$", options: .regularExpression) != nil else {
+            throw ChangeReviewError.malformed
+        }
+        return sha
+    }
+
+    func compare(target: String, base: String? = nil) throws -> CommitComparison {
+        let top: Data
+        do { top = try run(["rev-parse", "--show-toplevel"]) }
+        catch ChangeReviewError.commandFailed { throw ChangeReviewError.notRepository }
+        let topPath = String(decoding: top, as: UTF8.self).trimmingCharacters(in: .newlines)
+        guard URL(fileURLWithPath: topPath).resolvingSymlinksInPath().path
+                == root.resolvingSymlinksInPath().path else { throw ChangeReviewError.notRepository }
+        let tip = try resolve(target)
+        let source: String?
+        if let base {
+            source = try resolve(base)
+        } else {
+            let object = String(decoding: try run(["cat-file", "commit", tip]), as: UTF8.self)
+            let headers = object.components(separatedBy: "\n\n").first ?? ""
+            if let first = headers.split(separator: "\n").first(where: { $0.hasPrefix("parent ") }) {
+                do { source = try resolve(String(first.dropFirst(7))) }
+                catch ChangeReviewError.invalidRevision { throw ChangeReviewError.unavailableParent }
+            } else {
+                source = nil
+            }
+        }
+        let statusFields = try diff(base: source, target: tip, options: ["--name-status", "-z"])
+            .split(separator: 0, omittingEmptySubsequences: false).dropLast()
+        guard statusFields.count % 2 == 0 else { throw ChangeReviewError.malformed }
+        let counts = try diff(base: source, target: tip, options: ["--numstat", "-z"])
+            .split(separator: 0, omittingEmptySubsequences: true)
+        var totals: [Data: (Int?, Int?)] = [:]
+        for count in counts {
+            let fields = count.split(separator: 9, maxSplits: 2, omittingEmptySubsequences: false)
+            guard fields.count == 3 else { throw ChangeReviewError.malformed }
+            totals[Data(fields[2])] = (Int(String(decoding: fields[0], as: UTF8.self)),
+                                      Int(String(decoding: fields[1], as: UTF8.self)))
+        }
+        var iterator = statusFields.makeIterator()
+        var files: [ChangedFile] = []
+        while let status = iterator.next(), let path = iterator.next() {
+            let valid = String(bytes: path, encoding: .utf8)
+            let count = totals[Data(path)]
+            files.append(ChangedFile(path: valid ?? String(decoding: path, as: UTF8.self), validPath: valid,
+                                     status: String(decoding: status, as: UTF8.self),
+                                     added: count?.0, removed: count?.1))
+        }
+        return CommitComparison(base: source, target: tip, files: files)
+    }
+
+    func patch(_ comparison: CommitComparison, path: String) throws -> String {
+        String(decoding: try diff(base: comparison.base, target: comparison.target,
+                                  options: ["--patch"], path: path), as: UTF8.self)
+    }
+
+    private func diff(base: String?, target: String, options: [String], path: String? = nil) throws -> Data {
+        let common = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--submodule=short"]
+        var arguments = base != nil ? ["diff"] : ["diff-tree", "-r", "--root", "--no-commit-id"]
+        arguments += common
+        arguments += options
+        if let base { arguments.append(base) }
+        arguments += [target, "--"]
+        if let path { arguments.append(path) }
+        return try run(arguments)
+    }
+}
