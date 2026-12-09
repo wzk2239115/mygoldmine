@@ -813,6 +813,7 @@ export default function ArchitectureView({ board }) {
   return (
     <div className="arch-view">
       <p className="architecture-operation-note">{RSI_OPERATION_NOTE}</p>
+      <p className="architecture-operation-note">macOS 原生应用可比较本地提交。用户确认后，应用将选定范围的文本差异发送给模型，并在原生窗口显示可保存的审阅报告。</p>
       <section className="arch-overview" aria-labelledby="arch-overview-title">
         <header className="arch-overview-hero">
           <img src="/architecture/overview.webp" alt="" aria-hidden="true" />

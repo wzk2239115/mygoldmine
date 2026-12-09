@@ -230,6 +230,18 @@ struct GitChanges {
                                   options: ["--patch"], path: path), as: UTF8.self)
     }
 
+    func reviewPatch(_ comparison: CommitComparison) throws -> String {
+        guard comparison.files.contains(where: { ($0.added ?? 0) > 0 || ($0.removed ?? 0) > 0 }) else {
+            throw CommitReviewError.scope
+        }
+        let data = try diff(base: comparison.base, target: comparison.target,
+                            options: ["--patch", "--unified=3"])
+        guard data.count <= 96 * 1024, let diff = String(data: data, encoding: .utf8), !diff.isEmpty else {
+            throw CommitReviewError.scope
+        }
+        return diff
+    }
+
     private func diff(base: String?, target: String, options: [String], path: String? = nil) throws -> Data {
         let common = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--submodule=short"]
         var arguments = base != nil ? ["diff"] : ["diff-tree", "-r", "--root", "--no-commit-id"]

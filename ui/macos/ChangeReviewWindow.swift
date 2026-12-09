@@ -1,8 +1,10 @@
 import AppKit
+import UniformTypeIdentifiers
 
-final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSWindowDelegate {
     let window: NSWindow
     private let reader: GitChanges
+    private let reviewer: CommitReview
     private let mode = NSPopUpButton()
     private let base = NSTextField(string: "HEAD~1")
     private let target = NSTextField(string: "HEAD")
@@ -20,23 +22,33 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
     private var generation = UUID()
     private var selectedPatch = UUID()
     private lazy var reviewButton = NSButton(title: "查看变更", target: self, action: #selector(review))
+    private lazy var analyzeButton = NSButton(title: "用 AI 审阅…", target: self, action: #selector(analyze))
+    private lazy var reportButton = NSButton(title: "查看审阅报告", target: self, action: #selector(showReport))
+    private lazy var saveButton = NSButton(title: "保存报告…", target: self, action: #selector(saveReport))
+    private let analysisStatus = NSTextField(wrappingLabelWithString: "")
+    private var analysisTask: Task<Void, Never>?
+    private var report: String?
 
-    init(project: LocalProject) {
+    init(project: LocalProject, reviewer: CommitReview = CommitReview()) {
         reader = GitChanges(root: URL(fileURLWithPath: project.path))
+        self.reviewer = reviewer
         let editor = NSTextView.scrollableTextView()
         patch = editor.documentView as! NSTextView
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable],
                           backing: .buffered, defer: false)
         super.init()
+        window.delegate = self
         window.title = "代码变更 · " + project.title
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 720, height: 480)
         mode.addItems(withTitles: ["单个提交", "比较两个版本"])
         mode.target = self
-        mode.action = #selector(updateMode)
+        mode.action = #selector(changeMode)
         base.setAccessibilityLabel("起始版本")
         target.setAccessibilityLabel("目标提交或版本")
+        base.delegate = self
+        target.delegate = self
         base.widthAnchor.constraint(greaterThanOrEqualToConstant: 116).isActive = true
         target.widthAnchor.constraint(greaterThanOrEqualToConstant: 130).isActive = true
         reviewButton.keyEquivalent = "\r"
@@ -92,7 +104,14 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         editor.borderType = .bezelBorder
         status.textColor = .secondaryLabelColor
 
-        let layout = NSStackView(views: [controls, branchControls, picks, historyStatus, status, files, editor])
+        analyzeButton.isEnabled = false
+        reportButton.isEnabled = false
+        saveButton.isEnabled = false
+        analysisStatus.textColor = .secondaryLabelColor
+        let actions = NSStackView(views: [analyzeButton, reportButton, saveButton])
+        actions.spacing = 8
+        let views = [controls, branchControls, picks, historyStatus, status, actions, analysisStatus, files, editor]
+        let layout = NSStackView(views: views)
         layout.orientation = .vertical
         layout.alignment = .leading
         layout.spacing = 10
@@ -105,7 +124,7 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
             layout.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
             layout.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16),
         ])
-        for view in [controls, branchControls, picks, historyStatus, status, files, editor] {
+        for view in views where view !== actions {
             view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true
         }
         window.contentView = root
@@ -120,9 +139,18 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         picker.widthAnchor.constraint(equalToConstant: 240).isActive = true
     }
 
-    @objc private func updateMode() {
+    private func updateMode() {
         base.isEnabled = mode.indexOfSelectedItem == 1
         basePicker.isEnabled = base.isEnabled && basePicker.numberOfItems > 1
+    }
+
+    @objc private func changeMode() {
+        updateMode()
+        invalidateComparison()
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        invalidateComparison()
     }
 
     @objc private func refreshBranches() {
@@ -212,18 +240,36 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         guard let id = sender.selectedItem?.representedObject as? String else { return }
         (sender === basePicker ? base : target).stringValue = id
         sender.selectItem(at: 0)
+        invalidateComparison()
     }
 
-
-    @objc private func review() {
-        let token = UUID()
-        generation = token
+    private func invalidateComparison() {
+        generation = UUID()
         selectedPatch = UUID()
-        let start = base.isEnabled ? base.stringValue : nil
-        let end = target.stringValue
+        analysisTask?.cancel()
+        analysisTask = nil
         comparison = nil
+        report = nil
+        analyzeButton.isEnabled = false
+        reportButton.isEnabled = false
+        saveButton.isEnabled = false
+        reviewButton.isEnabled = true
         table.reloadData()
         patch.string = ""
+        patch.setAccessibilityLabel("文件差异")
+        status.stringValue = "点击“查看变更”以读取所选版本。"
+        analysisStatus.stringValue = ""
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        analysisTask?.cancel()
+    }
+
+    @objc private func review() {
+        invalidateComparison()
+        let token = generation
+        let start = base.isEnabled ? base.stringValue : nil
+        let end = target.stringValue
         status.stringValue = "正在读取本地提交…"
         reviewButton.isEnabled = false
         DispatchQueue.global(qos: .userInitiated).async { [reader, weak self] in
@@ -234,6 +280,7 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
                 switch result {
                 case .success(let value):
                     comparison = value
+                    analyzeButton.isEnabled = !value.files.isEmpty
                     table.reloadData()
                     let baseLabel = value.base.map { String($0.prefix(12)) } ?? "空版本"
                     status.stringValue = "\(baseLabel) → \(value.target.prefix(12)) · \(value.files.count) 个变更文件"
@@ -241,6 +288,85 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
                     else { table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
                 case .failure(let error): status.stringValue = error.localizedDescription
                 }
+            }
+        }
+    }
+
+    @objc private func analyze() {
+        guard let comparison, !comparison.files.isEmpty, analysisTask == nil else { return }
+        let token = generation
+        analyzeButton.isEnabled = false
+        analysisStatus.stringValue = "正在准备所选提交的文本差异…"
+        analysisTask = Task { @MainActor [weak self, reader, reviewer] in
+            do {
+                let diff = try await Task.detached { try reader.reviewPatch(comparison) }.value
+                try Task.checkCancellation()
+                guard await self?.confirm(comparison, bytes: diff.utf8.count) == true else {
+                    if self?.generation == token { self?.finishAnalysis("已取消发送。") }
+                    return
+                }
+                try Task.checkCancellation()
+                self?.analysisStatus.stringValue = "正在等待模型返回审阅报告…"
+                let result = try await reviewer.report(for: comparison, diff: diff)
+                try Task.checkCancellation()
+                guard let self, generation == token else { return }
+                report = result
+                reportButton.isEnabled = true
+                saveButton.isEnabled = true
+                showReport()
+                finishAnalysis("审阅报告已生成。")
+            } catch {
+                guard let self, generation == token, !Task.isCancelled else { return }
+                finishAnalysis(error.localizedDescription)
+            }
+        }
+    }
+
+    @MainActor private func confirm(_ comparison: CommitComparison, bytes: Int) async -> Bool {
+        let alert = NSAlert()
+        let start = comparison.base.map { String($0.prefix(12)) } ?? "空版本"
+        alert.messageText = "将所选提交差异发送给模型？"
+        alert.informativeText = """
+        \(start) → \(comparison.target.prefix(12))，\(comparison.files.count) 个文件，\(bytes) 字节。
+        变更文件名、增删内容与相邻代码行将发送到 360 模型服务（\(CommitReview.host)）。
+        发送前请确认差异可以对外提供。
+        """
+        alert.addButton(withTitle: "发送并审阅")
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { response in
+                continuation.resume(returning: response == .alertFirstButtonReturn)
+            }
+        }
+    }
+
+    private func finishAnalysis(_ message: String) {
+        analysisTask = nil
+        analyzeButton.isEnabled = true
+        analysisStatus.stringValue = message
+    }
+
+    @objc private func showReport() {
+        guard let report else { return }
+        selectedPatch = UUID()
+        table.deselectAll(nil)
+        patch.setAccessibilityLabel("提交审阅报告")
+        patch.string = report
+        patch.scrollRangeToVisible(NSRange(location: 0, length: 0))
+    }
+
+    @objc private func saveReport() {
+        guard let report, let comparison else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.nameFieldStringValue = "提交审阅-\(comparison.target.prefix(12)).md"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try report.write(to: url, atomically: true, encoding: .utf8)
+                self?.analysisStatus.stringValue = "审阅报告已保存。"
+            } catch {
+                self?.analysisStatus.stringValue = "无法保存审阅报告，请检查目标目录。"
             }
         }
     }
@@ -261,6 +387,7 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         selectedPatch = UUID()
+        patch.setAccessibilityLabel("文件差异")
         let token = selectedPatch
         guard let comparison, comparison.files.indices.contains(table.selectedRow) else {
             patch.string = ""
@@ -281,5 +408,35 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
                 }
             }
         }
+    }
+
+    @MainActor func checkReviewFlow(_ comparison: CommitComparison) async throws {
+        target.stringValue = comparison.target
+        reviewButton.performClick(nil)
+        try await waitForSmoke("读取所选提交") { analyzeButton.isEnabled }
+        analyzeButton.performClick(nil)
+        try await waitForSmoke("发送确认") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+        try await waitForSmoke("取消发送") { analyzeButton.isEnabled && !saveButton.isEnabled }
+        analyzeButton.performClick(nil)
+        try await waitForSmoke("再次发送确认") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+        try await waitForSmoke("等待审阅结果") { analyzeButton.isEnabled }
+        guard reportButton.isEnabled, saveButton.isEnabled, patch.string.contains(comparison.target),
+              patch.string.contains("固定文件只修改了一行"), patch.string.contains("fixture-returned-model") else {
+            throw smokeFailure(analysisStatus.stringValue)
+        }
+    }
+
+    @MainActor private func waitForSmoke(_ label: String, until ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !ready() {
+            guard ContinuousClock.now < deadline else { throw smokeFailure(label) }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    private func smokeFailure(_ label: String) -> NSError {
+        NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: label])
     }
 }

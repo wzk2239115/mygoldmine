@@ -58,14 +58,16 @@ try {
   let reportChecked = false;
   let projectChecked = false;
   let changesChecked = false;
+  let reviewChecked = false;
   for await (const line of createInterface({ input: app.stdout })) {
     console.log(line);
     reportChecked ||= line === '原生窗口、示例报告和本地报告检查通过。';
     projectChecked ||= line === '项目导入、文件清点、报告关联和备注保存检查通过。';
     changesChecked ||= line === '提交、版本比较及文件差异检查通过。';
+    reviewChecked ||= line === '提交选择、发送确认和原生审阅报告检查通过（固定模型响应）。';
   }
   assert.deepEqual(await exited, [0, null], '应用自检未正常退出');
-  assert.ok(reportChecked && projectChecked && changesChecked, '缺少界面、报告、项目或代码变更验证记录');
+  assert.ok(reportChecked && projectChecked && changesChecked && reviewChecked, '缺少界面、报告、项目、代码变更或审阅验证记录');
   assert.equal(await readFile(report, 'utf8'), expected);
   assert.equal(await readFile(path.join(project, 'main.txt'), 'utf8'), '固定项目文件');
   console.log('安装镜像验证通过，原生应用已退出。');

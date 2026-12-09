@@ -100,7 +100,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             guard let window else { return }
             window.makeKeyAndOrderFront(nil)
             if smoke {
-                DispatchQueue.main.async { self.runSmoke() }
+                Task { @MainActor in await self.runSmoke() }
             } else {
                 NSApp.activate(ignoringOtherApps: true)
             }
@@ -565,7 +565,11 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc private func showChangeReview() {
         guard let project = projects.first(where: { $0.id == inspectedProject }) else { return }
         changeWindow?.window.close()
-        let review = ChangeReviewWindow(project: project)
+        let reviewer = smoke
+            ? CommitReview(session: CommitReview.makeSession(protocolClasses: [ReviewFixtureProtocol.self]),
+                           loadKey: { "fixture-only" })
+            : CommitReview()
+        let review = ChangeReviewWindow(project: project, reviewer: reviewer)
         changeWindow = review
         review.window.makeKeyAndOrderFront(nil)
     }
@@ -619,7 +623,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         alert.runModal()
     }
 
-    private func runSmoke() {
+    @MainActor private func runSmoke() async {
         do {
             guard window?.isVisible == true, overviewRows.count == 8,
                   let pane = contentPane, pane.bounds.width >= 445 else {
@@ -705,11 +709,17 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             } catch ChangeReviewError.invalidRevision { }
             selectProject(project.id)
             showChangeReview()
-            guard changeWindow?.window.isVisible == true else {
+            guard let changeWindow, changeWindow.window.isVisible else {
                 throw NSError(domain: "GoldMineSmoke", code: 1,
                               userInfo: [NSLocalizedDescriptionKey: "无法打开代码变更窗口"])
             }
-            changeWindow?.window.close()
+            try await changeWindow.checkReviewFlow(comparison)
+            guard ReviewFixtureProtocol.requestCount == 1 else {
+                throw NSError(domain: "GoldMineSmoke", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "确认发送应只产生一次请求"])
+            }
+            changeWindow.window.close()
+            print("提交选择、发送确认和原生审阅报告检查通过（固定模型响应）。")
             print("提交、版本比较及文件差异检查通过。")
             print("原生窗口、示例报告和本地报告检查通过。")
             print("项目导入、文件清点、报告关联和备注保存检查通过。")
@@ -736,6 +746,58 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func applicationWillTerminate(_ notification: Notification) {
         if failed { exit(1) }
     }
+}
+
+private final class ReviewFixtureProtocol: URLProtocol {
+    private static let countLock = NSLock()
+    private static var count = 0
+    static var requestCount: Int { countLock.withLock { count } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.countLock.withLock { Self.count += 1 }
+        let body: Data?
+        if let data = request.httpBody {
+            body = data
+        } else if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            var count = stream.read(&buffer, maxLength: buffer.count)
+            while count > 0 {
+                data.append(contentsOf: buffer.prefix(count))
+                count = stream.read(&buffer, maxLength: buffer.count)
+            }
+            body = count == 0 ? data : nil
+        } else {
+            body = nil
+        }
+        let payload = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let messages = payload?["messages"] as? [[String: String]]
+        let diff = messages?.last?["content"] ?? ""
+        guard let url = request.url, url.absoluteString == "https://api.360.cn/v1/chat/completions",
+              request.httpMethod == "POST", request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-only",
+              payload?["model"] as? String == CommitReview.model, payload?["tools"] == nil,
+              diff.contains("diff --git a/main.txt b/main.txt"),
+              diff.contains("-初始项目文件"), diff.contains("+固定项目文件"),
+              !diff.contains("隐藏文件"), !diff.contains("external-report.md") else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        let json = """
+        {"model":"fixture-returned-model","choices":[{"finish_reason":"stop","message":{"content":"固定文件只修改了一行。"}}]}
+        """
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 let app = NSApplication.shared

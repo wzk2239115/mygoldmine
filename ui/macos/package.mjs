@@ -24,7 +24,8 @@ try {
   await mkdir(binaries);
   await cp(path.join(here, 'Info.plist'), path.join(bundle, 'Contents/Info.plist'));
   run(process.execPath, [path.join(here, 'snapshot.mjs'), resources]);
-  const sources = ['main.swift', 'Workspace.swift', 'FindingList.swift', 'GitChanges.swift', 'ChangeReviewWindow.swift', 'MacDependencies.swift'];
+  const sources = ['main.swift', 'Workspace.swift', 'FindingList.swift', 'GitChanges.swift',
+    'ChangeReviewWindow.swift', 'CommitReview.swift', 'MacDependencies.swift'];
   run('xcrun', ['swiftc', '-O', '-target', 'arm64-apple-macos13.0', ...sources.map(name => path.join(here, name)),
     '-o', path.join(binaries, 'GoldMine')]);
   run('codesign', ['--force', '--sign', '-', bundle]);
