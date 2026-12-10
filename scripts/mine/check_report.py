@@ -7,11 +7,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "workflow"))
+import audit_scope  # noqa: E402 - repository-local script import
 import report_quality  # noqa: E402 - repository-local script import
 from delivery_contract import report_project  # noqa: E402
 
 
-def check_report(path, language=None, expected_project=None):
+def check_report(path, language=None, expected_project=None, scope_file=None):
     path = Path(path)
     errors = []
     try:
@@ -39,6 +40,9 @@ def check_report(path, language=None, expected_project=None):
         except ValueError as exc:
             errors.append(str(exc))
     language = language or report_quality.system_language()
+    scope = audit_scope.load_scope(scope_file) if scope_file else None
+    if scope and report:
+        errors.extend(audit_scope.validate_report(report, scope))
     findings = report_quality.findings_of(report)
     missing = Counter()
     incomplete = []
@@ -70,6 +74,7 @@ def check_report(path, language=None, expected_project=None):
         "incomplete": len(incomplete),
         "language_mismatch": language_mismatch,
         "missing": dict(sorted(missing.items())),
+        "scope": (scope or {}).get("mode", ""),
         "findings_incomplete": incomplete,
     }
 
@@ -79,10 +84,11 @@ def main():
     parser.add_argument("--report", required=True)
     parser.add_argument("--output", default="")
     parser.add_argument("--project", default=None)
+    parser.add_argument("--scope-file", default=None)
     parser.add_argument("--fail-missing", action="store_true")
     parser.add_argument("--fail-language", action="store_true")
     args = parser.parse_args()
-    result = check_report(args.report, expected_project=args.project)
+    result = check_report(args.report, expected_project=args.project, scope_file=args.scope_file)
     output = Path(args.output) if args.output else Path(args.report).parent / "report-quality.json"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

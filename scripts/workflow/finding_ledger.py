@@ -127,13 +127,20 @@ def cwe_values(raw: dict):
     return sorted(set(result))
 
 
-def semantic_material(project: str, raw: dict, local_id: str):
+def semantic_material(project: str, raw: dict, local_id: str, scope: dict | None = None):
     paths = evidence_paths(raw)
     root = raw.get("root_cause") or raw.get("rootCause") or raw.get("title") or raw.get("description") or raw.get("type") or ""
     root = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", " ", text_value(root).lower()).strip()
     cwes = cwe_values(raw)
     fallback = norm_id(local_id) if not paths and not root and not cwes else ""
-    return {"project": project, "paths": paths, "root_cause": root, "cwe": cwes, "fallback": fallback}
+    material = {"project": project, "paths": paths, "root_cause": root, "cwe": cwes, "fallback": fallback}
+    if isinstance(scope, dict) and scope.get("mode") not in (None, "", "full"):
+        material["scope"] = {
+            "mode": scope.get("mode"),
+            "base": scope.get("base") or "",
+            "head": scope.get("head") or "",
+        }
+    return material
 
 
 def workflow_report_delivery(report_path):
@@ -249,7 +256,7 @@ def build_ledger(runs_root: Path = RUNS, root: Path = ROOT):
             seen[base_id] = seen.get(base_id, 0) + 1
             local_id = base_id if seen[base_id] == 1 else f"{base_id}~{seen[base_id]}"
             occurrence_id = f"{project}/{run_id}/{local_id}"
-            semantic_id = digest(semantic_material(project, raw, local_id), "sem_")
+            semantic_id = digest(semantic_material(project, raw, local_id, meta.get("scope")), "sem_")
             legacy_key = canon(project, base_id)
             occurrence = {
                 "occurrence_id": occurrence_id,
@@ -269,6 +276,7 @@ def build_ledger(runs_root: Path = RUNS, root: Path = ROOT):
                 "raw_hash": digest(raw),
                 "generated_at": report.get("generated_at") or meta.get("ended_at") or meta.get("started_at"),
                 "commit": meta.get("commit") or "",
+                "scope": meta.get("scope") if isinstance(meta.get("scope"), dict) else {},
                 "raw": raw,
                 "_sort": [stamp, run_id, index],
             }

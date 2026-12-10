@@ -546,11 +546,14 @@ python3 -m audit_rsi mining-repair-rollback --version <mrv_...>
 bash run.sh /path/to/source
 ```
 
+默认按整个仓库审计。可用 `--scope-mode commit|range|branch` 把审计范围固定为单次提交差异、提交区间或分支合并基点之后的累计改动；`scripts/workflow/audit_scope.py` 会生成 `scope.json`、`scope.md` 和 `diff.patch`，报告必须按范围写出候选归属。使用非整仓范围时，目标目录必须已检出在范围目标提交上；两者不一致或范围生成失败时启动直接报错，不会退回整仓。工作副本有未提交改动时会给出警告，差异只包含提交内容。页面导入默认选择“此提交”。`--compare-base` 默认关闭，开启后会在基线版本额外验证一次，成本约翻倍。
+
 阶段与产物：
 
 | 阶段 | 动作 | 日志/产物 |
 |---|---|---|
 | 第 0 阶段 | `phase0_env.sh` 默认通过 `build_env_agent.sh` 启动智能体主导构建，`build_env.sh` 作为确定性工具或备用方案 | `env/<project>/env-manifest.json`、`<run>.meta/env-build.log`、`<run>.meta/env-build-agent-*.log`、`<run>.meta/env-phase.json` |
+| 审计范围 | `scripts/workflow/audit_scope.py` 固定整仓、提交、区间或分支模式，生成变更文件与新增行区间 | `<run>.meta/scope/scope.json`、`scope.md`、`diff.patch`，结束时复制到 `<run>/` |
 | 批量审计 | 在持久沙箱内使用 Claude Code 审计 | `<run>/claude.rendered.log`、`audit-report.md/json`、`<run>.meta/sandbox.json` |
 | 视觉报告 | `visual_report.sh` 生成图文报告与攻击场景图 | `<run>/visual-rendered/report-illustrated.md`、`scene-*.webp`、`visual-summary.json` |
 | 第 4 阶段 | `verify-agent` 为优先检查候选问题编写验证程序（harness），并由隔离的 `run_verify.sh` 执行 | `<run>/verify/agent/summary.md`、`<run>.meta/verify.log` |
@@ -581,6 +584,10 @@ bash run.sh <source> --verify-max 10 --verify-severity critical,high
 bash run.sh <source> --skip-visual              # 跳过图文，仍执行候选验证与 DEEP-POC
 bash run.sh <source> --skip-redteam             # 跳过 DEEP-POC 批量执行与独立审核
 bash run.sh <source> --visual-max 8 --redteam-max 8
+bash run.sh <source> --scope-mode commit --scope-head HEAD           # 只审计当前提交相对父提交的差异
+bash run.sh <source> --scope-mode branch --scope-base origin/main     # 审计当前提交相对基础分支的累计改动
+bash run.sh <source> --scope-mode range --scope-base <sha> --scope-head <sha>  # 审计提交区间（先检出到 --scope-head）
+bash run.sh <source> --scope-mode commit --compare-base              # 基线版本额外验证一次
 bash run.sh --status <run_dir>                  # 同时显示 env_status / visual_status / verify_agent_status / redteam_status / review_ready
 bash run.sh --stop   <run_dir>                  # 停止审计与验证容器
 ```

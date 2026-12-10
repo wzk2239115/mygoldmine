@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {acceptedStageDelivery,optionalVisualDelivery} from './delivery-contract.mjs';
+import {scopeFromRun} from './claude-workflows.mjs';
 const read = file => { try { return JSON.parse(fs.readFileSync(file,'utf8')); } catch { return null; } };
 const write = (file,data) => { const temp=`${file}.tmp`;fs.writeFileSync(temp,JSON.stringify(data,null,2));fs.renameSync(temp,file); };
 const fail = message => { const error=new Error(message);error.status=409;throw error; };
@@ -57,7 +58,7 @@ export function startNodeRetry({repoRoot,run,node,models,cascade=false,inherited
     if(node==='redteam-agent')prepareAgentRetry(run,workspace);
     if(node==='judge')prepareJudgeRetry(run,workspace);
     const model=models[node==='redteam-lab'||node==='redteam-agent'?'redteam':node] || models.audit;
-    const job={id,node,cascade,models,project:run.project,runId:run.runId,repoRoot,root,workspace,lock,model,status:'running',startedAt:new Date().toISOString(),source:status.target,image:status.env_image};
+    const job={id,node,cascade,models,project:run.project,runId:run.runId,repoRoot,root,workspace,lock,model,status:'running',startedAt:new Date().toISOString(),source:status.target,image:status.env_image,scope:scopeFromRun(run.runDir)};
     write(path.join(root,'attempt.json'),job);
     const fd=fs.openSync(path.join(root,'worker.log'),'a');
     const native=path.join(repoRoot,'ui/server/claude-workflows.mjs');

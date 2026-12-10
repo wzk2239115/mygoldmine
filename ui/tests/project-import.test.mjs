@@ -28,8 +28,21 @@ test('项目标识和公开 GitHub 地址经过严格校验', () => {
   assert.throws(() => parseProjectImport({ kind: 'github', source: 'https://token@github.com/a/b' }), /仅支持/);
   assert.deepEqual(parseProjectImport({ kind: 'github', source: 'https://github.com/acme/repo' }), {
     kind: 'github', project: 'repo', branch: '', localPath: '',
+    auditScope: 'full', scope: { mode: 'full', base: '', head: '', compareBase: false },
     source: 'https://github.com/acme/repo.git', url: 'https://github.com/acme/repo', owner: 'acme', name: 'repo'
   });
+});
+
+test('带提交的默认审计范围是此提交，可显式改为整仓或分支', () => {
+  const sha = 'a'.repeat(40);
+  assert.deepEqual(parseProjectImport({ kind: 'github', source: 'https://github.com/acme/repo', commit: sha }).scope, {
+    mode: 'commit', base: '', head: sha, compareBase: false
+  });
+  assert.equal(parseProjectImport({ kind: 'github', source: 'https://github.com/acme/repo', commit: sha, auditScope: 'full' }).auditScope, 'full');
+  assert.deepEqual(parseProjectImport({ kind: 'github', source: 'https://github.com/acme/repo', commit: sha, auditScope: 'branch', scopeBase: 'main' }).scope, {
+    mode: 'branch', base: 'main', head: '', compareBase: false
+  });
+  assert.throws(() => parseProjectImport({ kind: 'github', source: 'https://github.com/acme/repo', commit: sha, auditScope: 'range' }), /审计范围/);
 });
 
 test('本地导入登记当前目录并调用完整审计主流程', async () => {
@@ -54,7 +67,8 @@ test('本地导入登记当前目录并调用完整审计主流程', async () =>
   const start = calls.find(([command]) => command === 'bash');
   assert.deepEqual(start[1], [
     path.join(repoRoot, 'run.sh'), source,
-    '--project', 'local-project', '--run-dir', result.runDir
+    '--project', 'local-project', '--run-dir', result.runDir,
+    '--scope-mode', 'full'
   ]);
   assert.equal(start[1].some((arg) => arg.startsWith('--skip-')), false);
   const manifest = JSON.parse(await fsp.readFile(path.join(repoRoot, 'targets', 'manifest.json'), 'utf8'));
@@ -255,7 +269,7 @@ test('取消启动会停止对应审计并撤回登记，保留本地源码', as
   const importer = createProjectImporter({repoRoot,execute:async(command,args)=>{
     if(command==='bash' && args.includes('--stop')) stopped=true;
     else if(command==='bash') {
-      const dir=args.at(-1);
+      const dir=args[args.indexOf('--run-dir')+1];
       await fsp.mkdir(`${dir}.meta`,{recursive:true});
       controller.abort();
     }
@@ -307,6 +321,87 @@ test('未完成仓库备份后按所选提交重新下载并核对版本', async
   await fsp.rm(repoRoot,{recursive:true,force:true});
 });
 
+test('提交范围导入深度为 2，可取得父提交计算差异', async () => {
+  const {repoRoot}=await fixture();
+  const sha='b'.repeat(40); const calls=[];
+  const importer=createProjectImporter({repoRoot,execute:async(command,args)=>{
+    calls.push(args);
+    if(args.includes('HEAD') && args.includes('--abbrev-ref')) return {code:0,stdout:'HEAD',stderr:''};
+    if(args.includes('HEAD')) return {code:0,stdout:sha,stderr:''};
+    return {code:0,stdout:'',stderr:''};
+  }});
+  const result=await importer.import({kind:'github',source:'https://github.com/acme/repo',commit:sha});
+  const fetch=calls.find(args=>args.includes('fetch'));
+  assert.ok(fetch.includes('--depth')); assert.equal(fetch[fetch.indexOf('--depth')+1],'2');
+  assert.ok(calls.some(args=>args.includes('--detach') && args.at(-1)===sha));
+  const launch=calls.find(args=>args[0]===path.join(repoRoot,'run.sh'));
+  assert.ok(launch.includes('--scope-mode')); assert.equal(launch[launch.indexOf('--scope-mode')+1],'commit');
+  assert.equal(launch[launch.indexOf('--scope-head')+1],sha);
+  await fsp.rm(repoRoot,{recursive:true,force:true});
+});
+
+test('同一项目标识可在干净工作区切换到另一个提交', async () => {
+  const {repoRoot}=await fixture();
+  const oldSha='a'.repeat(40), newSha='c'.repeat(40);
+  let current='';
+  const calls=[];
+  const importer=createProjectImporter({repoRoot,execute:async(command,args)=>{
+    calls.push(args);
+    if(args.includes('get-url')) return {code:0,stdout:'https://github.com/acme/repo.git',stderr:''};
+    if(args.includes('--porcelain')) return {code:0,stdout:'',stderr:''};
+    if(args.includes('checkout') && args.includes('--detach')) { current=args.at(-1); return {code:0,stdout:'',stderr:''}; }
+    if(args.includes('--abbrev-ref')) return {code:0,stdout:'HEAD',stderr:''};
+    if(args.includes('rev-parse') && args.includes('HEAD')) return {code:current?0:1,stdout:current,stderr:''};
+    return {code:0,stdout:'',stderr:''};
+  }});
+  await importer.import({kind:'github',source:'https://github.com/acme/repo',commit:oldSha});
+  assert.equal(current,oldSha);
+  calls.length=0;
+  const result=await importer.import({kind:'github',source:'https://github.com/acme/repo',commit:newSha});
+  assert.equal(result.commit,newSha);
+  assert.ok(calls.some(args=>args.includes('checkout') && args.includes('--detach') && args.at(-1)===newSha));
+  await fsp.rm(repoRoot,{recursive:true,force:true});
+});
+
+test('同一提交再次导入时补全父提交以计算差异', async () => {
+  const {repoRoot}=await fixture();
+  const sha='a'.repeat(40);
+  let current='';
+  const calls=[];
+  const importer=createProjectImporter({repoRoot,execute:async(command,args)=>{
+    calls.push(args);
+    if(args.includes('get-url')) return {code:0,stdout:'https://github.com/acme/repo.git',stderr:''};
+    if(args.includes('--porcelain')) return {code:0,stdout:'',stderr:''};
+    if(args.includes('--is-shallow-repository')) return {code:0,stdout:'true',stderr:''};
+    if(args.includes('checkout') && args.includes('--detach')) { current=args.at(-1); return {code:0,stdout:'',stderr:''}; }
+    if(args.includes('--abbrev-ref')) return {code:0,stdout:'HEAD',stderr:''};
+    if(args.includes('rev-parse') && args.includes('HEAD')) return {code:current?0:1,stdout:current,stderr:''};
+    return {code:0,stdout:'',stderr:''};
+  }});
+  await importer.import({kind:'github',source:'https://github.com/acme/repo',commit:sha});
+  calls.length=0;
+  await importer.import({kind:'github',source:'https://github.com/acme/repo',commit:sha});
+  assert.ok(calls.some(args=>args.includes('fetch') && args.includes('--depth') && args.includes('2') && args.at(-1)===sha));
+  await fsp.rm(repoRoot,{recursive:true,force:true});
+});
+
+test('工作区有未提交改动时拒绝切换提交', async () => {
+  const {repoRoot}=await fixture();
+  const oldSha='a'.repeat(40), newSha='c'.repeat(40);
+  let current='';
+  const importer=createProjectImporter({repoRoot,execute:async(command,args)=>{
+    if(args.includes('get-url')) return {code:0,stdout:'https://github.com/acme/repo.git',stderr:''};
+    if(args.includes('--porcelain')) return {code:0,stdout:' M app.py\n',stderr:''};
+    if(args.includes('checkout') && args.includes('--detach')) { current=args.at(-1); return {code:0,stdout:'',stderr:''}; }
+    if(args.includes('--abbrev-ref')) return {code:0,stdout:'HEAD',stderr:''};
+    if(args.includes('rev-parse') && args.includes('HEAD')) return {code:current?0:1,stdout:current,stderr:''};
+    return {code:0,stdout:'',stderr:''};
+  }});
+  await importer.import({kind:'github',source:'https://github.com/acme/repo',commit:oldSha});
+  await assert.rejects(importer.import({kind:'github',source:'https://github.com/acme/repo',commit:newSha}), /未提交改动/);
+  await fsp.rm(repoRoot,{recursive:true,force:true});
+});
+
 test('重新审计复用登记源码，新建运行并保留历史和项目元数据', async (t) => {
   const {repoRoot,source}=await fixture();t.after(()=>fsp.rm(repoRoot,{recursive:true,force:true}));
   await fsp.writeFile(path.join(source,'README.md'),'source');
@@ -319,7 +414,7 @@ test('重新审计复用登记源码，新建运行并保留历史和项目元�
   const importer=createProjectImporter({repoRoot,now:()=>new Date('2026-11-03T12:00:00Z'),execute:async(command,args)=>{calls.push({command,args});return {code:0};}});
   const result=await importer.restart('demo');
   assert.equal(result.runId,'20261103T120000Z');
-  assert.deepEqual(calls,[{command:'bash',args:[path.join(repoRoot,'run.sh'),source,'--project','demo','--run-dir',result.runDir]}]);
+  assert.deepEqual(calls,[{command:'bash',args:[path.join(repoRoot,'run.sh'),source,'--project','demo','--run-dir',result.runDir,'--scope-mode','full']}]);
   assert.equal(await fsp.readFile(old,'utf8'),'old');
   assert.equal(await fsp.readFile(path.join(repoRoot,'targets/manifest.json'),'utf8'),manifest);
 });

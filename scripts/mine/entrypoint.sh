@@ -110,6 +110,28 @@ export CLAUDE_CODE_SUBAGENT_MODEL="$CLAUDE_MODEL"
 export TARGET_DIR WORK_DIR RUN_DIR TIMEOUT MODEL AGENT MAX_ATTEMPTS PROJECT
 export JEV_TRIAGE JEV_PROFILE JEV_MAX_FILES JEV_WORKERS JEV_TIMEOUT
 
+AUDIT_SCOPE_DIR="${AUDIT_SCOPE_DIR:-}"
+if [ -z "$AUDIT_SCOPE_DIR" ] && [ -f "$RUN_DIR/scope.json" ]; then
+    AUDIT_SCOPE_DIR="$RUN_DIR"
+fi
+if [ -n "$AUDIT_SCOPE_DIR" ] && [ ! -f "$AUDIT_SCOPE_DIR/scope.json" ]; then
+    log "WARN: 审计范围目录缺少 scope.json，按整仓审计"
+    AUDIT_SCOPE_DIR=""
+fi
+AUDIT_SCOPE_FILE="${AUDIT_SCOPE_FILE:-${AUDIT_SCOPE_DIR:+$AUDIT_SCOPE_DIR/scope.json}}"
+export AUDIT_SCOPE_DIR AUDIT_SCOPE_FILE
+
+scope_section() {
+    [ -n "$AUDIT_SCOPE_FILE" ] && [ -f "$AUDIT_SCOPE_FILE" ] || return 0
+    local script="$MYGOLDMINE_HOME/scripts/workflow/audit_scope.py"
+    [ -f "$script" ] || return 0
+    local mode
+    mode="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode","full"))' "$AUDIT_SCOPE_FILE" 2>/dev/null || echo full)"
+    [ "$mode" = "full" ] && return 0
+    python3 "$script" brief --scope "$AUDIT_SCOPE_FILE" 2>/dev/null || true
+    printf '\n'
+}
+
 build_prompt() {
     cat <<EOF
 你是 mygoldmine 的安全审计执行者。请对当前工作目录中的目标源码做安全审计。
@@ -122,6 +144,7 @@ $(python3 "${MYGOLDMINE_HOME}/scripts/config/language.py" --prompt 2>/dev/null |
 - 可写工作副本: ${WORK_DIR}
 - 产物目录: ${RUN_DIR}
 
+$(scope_section)
 ## 要求
 1. 使用 ${AGENT} 智能体执行完整审计流程（项目画像、路由/认证分析、按语言与框架的漏洞分析、报告生成）。
 2. 除 Claude 模型 API 与 jev-triage 调用 360 SystemOne 外，不访问公网；

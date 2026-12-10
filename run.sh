@@ -37,6 +37,10 @@ usage() {
   --timeout SECONDS   单次批量审计的实际运行时间上限（默认 86400 秒，即 24 小时）
   --model MODEL       模型（默认 360-proxy/deepseek/deepseek-v4.1-flash）
   --agent AGENT       Claude Code 智能体（默认 security-orchestrator）
+  --scope-mode        审计范围：整仓、提交、区间或分支（默认整仓）
+  --scope-base        范围基线；区间模式必填，分支模式缺省取默认分支
+  --scope-head        范围目标，默认当前提交
+  --compare-base      额外在基线版本执行 POC 对照（成本约翻倍，默认关闭）
   --run-dir DIR       自定义产物目录（默认 runs/<project>/<UTC 时间>）
   --image IMAGE       Docker 镜像（默认 mygoldmine:dev）
   --build             镜像不存在时自动构建
@@ -125,6 +129,10 @@ SKIP_MINING_REPAIR=0
 ENV_MODEL="${ENV_MODEL:-}"
 VISUAL_MODEL="${VISUAL_MODEL:-}"
 JUDGE_MODEL="${JUDGE_MODEL:-}"
+SCOPE_MODE="${AUDIT_SCOPE_MODE:-full}"
+SCOPE_BASE="${AUDIT_SCOPE_BASE:-}"
+SCOPE_HEAD="${AUDIT_SCOPE_HEAD:-}"
+COMPARE_BASE=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -138,6 +146,10 @@ while [ "$#" -gt 0 ]; do
         --judge-model) [ "$#" -ge 2 ] || die "--judge-model 需要参数" 3; JUDGE_MODEL="$2"; shift ;;
         --model)   [ "$#" -ge 2 ] || die "--model 需要参数" 3;   MODEL="$2"; shift ;;
         --agent)   [ "$#" -ge 2 ] || die "--agent 需要参数" 3;   AGENT="$2"; shift ;;
+        --scope-mode) [ "$#" -ge 2 ] || die "--scope-mode 需要参数" 3; SCOPE_MODE="$2"; shift ;;
+        --scope-base) [ "$#" -ge 2 ] || die "--scope-base 需要参数" 3; SCOPE_BASE="$2"; shift ;;
+        --scope-head) [ "$#" -ge 2 ] || die "--scope-head 需要参数" 3; SCOPE_HEAD="$2"; shift ;;
+        --compare-base) COMPARE_BASE=1 ;;
         --run-dir) [ "$#" -ge 2 ] || die "--run-dir 需要参数" 3; RUN_DIR="$2"; shift ;;
         --image)   [ "$#" -ge 2 ] || die "--image 需要参数" 3;   IMAGE="$2"; shift ;;
         --project) [ "$#" -ge 2 ] || die "--project 需要参数" 3; PROJECT="$2"; shift ;;
@@ -191,6 +203,13 @@ for _model_var in VISUAL_MODEL JUDGE_MODEL; do
 done
 
 case "$ENV_AGENT" in auto|on|off) ;; *) die "--env-agent 必须是 auto|on|off: $ENV_AGENT" 3 ;; esac
+case "$SCOPE_MODE" in
+    full|commit|range|branch) ;;
+    *) die "审计范围必须是整仓、提交、区间或分支: $SCOPE_MODE" 3 ;;
+esac
+if [ "$SCOPE_MODE" = "range" ] && [ -z "$SCOPE_BASE" ]; then
+    die "区间模式需要 --scope-base" 3
+fi
 [[ "$ENV_AGENT_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die "--env-agent-timeout 必须是正整数: $ENV_AGENT_TIMEOUT" 3
 [[ "$ENV_AGENT_ROUNDS" =~ ^[1-9][0-9]*$ ]] || die "--env-agent-rounds 必须是正整数: $ENV_AGENT_ROUNDS" 3
 [[ "$ENV_BUILD_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die "--env-timeout 必须是正整数: $ENV_BUILD_TIMEOUT" 3
@@ -352,19 +371,57 @@ if [ "$MODE" = "supervise" ]; then
     REDTEAM_SUMMARY=""
     REVIEW_READY=0
     PIPELINE_DEGRADED=0
+    SCOPE_DIR="$META/scope"
+    SCOPE_FILE="$SCOPE_DIR/scope.json"
+    if [ -f "$REPO_ROOT/scripts/workflow/audit_scope.py" ]; then
+        if ! python3 "$REPO_ROOT/scripts/workflow/audit_scope.py" prepare \
+            --target "$TARGET" --run-dir "$SCOPE_DIR" --mode "$SCOPE_MODE" \
+            --base "$SCOPE_BASE" --head "$SCOPE_HEAD" \
+            $( [ "$COMPARE_BASE" -eq 1 ] && printf '%s' '--compare-base' ) \
+            > "$META/scope.log" 2>&1; then
+            if [ "$SCOPE_MODE" != "full" ]; then
+                detail="$(tail -n 3 "$META/scope.log" 2>/dev/null | tr '\n' ' ')"
+                die "审计范围生成失败（模式=${SCOPE_MODE}）：${detail:-详见 $META/scope.log}" 4
+            fi
+            log "WARN: 审计范围生成失败，按整仓继续；详见 $META/scope.log"
+            SCOPE_MODE="full"
+            SCOPE_BASE=""
+            SCOPE_HEAD=""
+            if ! python3 "$REPO_ROOT/scripts/workflow/audit_scope.py" prepare \
+                --target "$TARGET" --run-dir "$SCOPE_DIR" --mode full \
+                >> "$META/scope.log" 2>&1; then
+                rm -f "$SCOPE_FILE"
+            fi
+        fi
+        scope_mode="$(jq -r '.mode // "full"' "$SCOPE_FILE" 2>/dev/null)"
+        [ -n "$scope_mode" ] || scope_mode=full
+        if [ "$scope_mode" != "full" ] && [ -n "$(git -C "$TARGET" status --porcelain 2>/dev/null | head -n 1)" ]; then
+            log "WARN: 目标工作副本有未提交改动，差异只包含提交内容；未提交改动不计入范围"
+        fi
+        log "审计范围：模式=$scope_mode 基线=$(jq -r '.base // "-"' "$SCOPE_FILE" 2>/dev/null || true) 目标=$(jq -r '.head // "-"' "$SCOPE_FILE" 2>/dev/null || true) 文件数=$(jq -r '.summary.files // 0' "$SCOPE_FILE" 2>/dev/null || true)"
+    fi
+    export AUDIT_SCOPE_DIR="$SCOPE_DIR" AUDIT_SCOPE_FILE="$SCOPE_FILE"
 
     write_status() {
         local state="$1" rc="$2"
-        local target_commit target_branch
+        local target_commit target_branch scope_mode scope_base scope_head scope_files
         target_commit="$(git -C "$TARGET" rev-parse HEAD 2>/dev/null || true)"
         target_branch="${TARGET_BRANCH:-$(git -C "$TARGET" rev-parse --abbrev-ref HEAD 2>/dev/null || true)}"
         [ -n "$target_branch" ] || target_branch="detached"
+        scope_mode="$(jq -r '.mode // "full"' "$SCOPE_FILE" 2>/dev/null || echo full)"
+        scope_base="$(jq -r '.base // ""' "$SCOPE_FILE" 2>/dev/null || true)"
+        scope_head="$(jq -r '.head // ""' "$SCOPE_FILE" 2>/dev/null || true)"
+        scope_files="$(jq -r '.summary.files // 0' "$SCOPE_FILE" 2>/dev/null || echo 0)"
         jq -n \
             --arg state "$state" \
             --arg project "$PROJECT" \
             --arg target "$TARGET" \
             --arg commit "$target_commit" \
             --arg branch "$target_branch" \
+            --arg scope_mode "$scope_mode" \
+            --arg scope_base "$scope_base" \
+            --arg scope_head "$scope_head" \
+            --argjson scope_files "$scope_files" \
             --arg run_dir "$RUN_DIR" \
             --arg model "$MODEL" \
             --arg env_model "$ENV_MODEL" --arg visual_model "$VISUAL_MODEL" \
@@ -389,6 +446,7 @@ if [ "$MODE" = "supervise" ]; then
             --argjson timeout "$TIMEOUT" \
             --argjson exit_code "$rc" \
             '{state:$state, project:$project, target:$target, commit:$commit, branch:$branch,
+              scope:{mode:$scope_mode, base:$scope_base, head:$scope_head, files:$scope_files},
               run_dir:$run_dir, model:$model,
               stage_models:{audit:$model,environment:$env_model,visual:$visual_model,verify:$verify_model,redteam:$redteam_model,judge:$judge_model},
               agent:$agent, image:$image, env_image:$env_image,
@@ -461,7 +519,8 @@ if [ "$MODE" = "supervise" ]; then
     write_status "running" -1
     log "监督进程启动：项目=$PROJECT 产物目录=$RUN_DIR"
 
-    SANDBOX_CONTAINER="$SANDBOX_CONTAINER" MYGOLDMINE_IMAGE="$IMAGE" LIVE_RENDER=1 "$MINER" \
+    SANDBOX_CONTAINER="$SANDBOX_CONTAINER" MYGOLDMINE_IMAGE="$IMAGE" LIVE_RENDER=1 \
+        AUDIT_SCOPE_DIR="$SCOPE_DIR" AUDIT_SCOPE_FILE="$SCOPE_FILE" "$MINER" \
         --target "$TARGET" \
         --project "$PROJECT" \
         --run-dir "$RUN_DIR" \
@@ -502,6 +561,13 @@ if [ "$MODE" = "supervise" ]; then
     echo "$RC" > "$META/exit_code"
     touch "$META/render.stop" 2>/dev/null || true
     if [ -n "$RPID" ]; then wait "$RPID" 2>/dev/null || true; fi
+
+    if [ -d "$SCOPE_DIR" ] && [ -d "$RUN_DIR" ]; then
+        for _scope_artifact in scope.json scope.md diff.patch; do
+            [ -f "$SCOPE_DIR/$_scope_artifact" ] || continue
+            cp -f "$SCOPE_DIR/$_scope_artifact" "$RUN_DIR/$_scope_artifact" 2>/dev/null || true
+        done
+    fi
 
     if [ -s "$RUN_DIR/raw.jsonl" ]; then
         python3 "$RENDERER" --input "$RUN_DIR/raw.jsonl" \
@@ -552,6 +618,7 @@ PYRECOVERY
     if [ -s "$RUN_DIR/audit-report.md" ] && [ -s "$RUN_DIR/audit-report.json" ]; then
         if python3 "$REPO_ROOT/scripts/mine/check_report.py" \
             --report "$RUN_DIR/audit-report.json" --output "$RUN_DIR/report-quality.json" \
+            --scope-file "$RUN_DIR/scope.json" \
             --fail-missing --fail-language >> "$META/report-quality.log" 2>&1; then
             REPORTS_COMPLETE=1
         else
@@ -745,6 +812,7 @@ chmod +x "$MINER" "$RENDERER" 2>/dev/null || true
 sup_args=(
     --target "$TARGET" --project "$PROJECT" --run-dir "$RUN_DIR"
     --timeout "$TIMEOUT" --model "$MODEL" --agent "$AGENT" --image "$IMAGE"
+    --scope-mode "$SCOPE_MODE" --scope-base "$SCOPE_BASE" --scope-head "$SCOPE_HEAD"
     --env-model "$ENV_MODEL" --visual-model "$VISUAL_MODEL" --judge-model "$JUDGE_MODEL"
     --env-mode "$ENV_MODE" --env-agent "$ENV_AGENT"
     --env-agent-timeout "$ENV_AGENT_TIMEOUT" --env-agent-rounds "$ENV_AGENT_ROUNDS"
@@ -759,6 +827,7 @@ sup_args=(
     --redteam-judge-timeout "$REDTEAM_JUDGE_TIMEOUT"
 )
 [ "$SKIP_ENV" -eq 1 ] && sup_args+=(--skip-env)
+[ "$COMPARE_BASE" -eq 1 ] && sup_args+=(--compare-base)
 [ "$SKIP_VERIFY" -eq 1 ] && sup_args+=(--skip-verify)
 [ "$SKIP_VISUAL" -eq 1 ] && sup_args+=(--skip-visual)
 [ "$SKIP_REDTEAM" -eq 1 ] && sup_args+=(--skip-redteam)
@@ -779,6 +848,15 @@ for _ in $(seq 1 30); do
     kill -0 "$SPID" 2>/dev/null || break
     sleep 1
 done
+
+if ! kill -0 "$SPID" 2>/dev/null && [ ! -s "$RUN_DIR/raw.jsonl" ]; then
+    wait "$SPID" 2>/dev/null
+    rc=$?
+    [ "${rc:-0}" -eq 0 ] && rc=1
+    log "监督进程启动失败（退出码=$rc），日志尾部："
+    tail -n 20 "$META/supervisor.log" >&2 2>/dev/null || true
+    exit "$rc"
+fi
 
 if [ "$FOREGROUND" -eq 1 ]; then
     echo "[run] 前台显示：tail -f $RUN_DIR/claude.rendered.log（Ctrl-C 只退出日志显示）"

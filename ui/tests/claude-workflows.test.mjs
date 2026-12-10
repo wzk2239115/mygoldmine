@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
-import {createState,manifest,verifyManifest,step,requestStep,sourceReport,resumeState,execute} from '../server/claude-workflows.mjs';
+import {createState,manifest,verifyManifest,step,requestStep,sourceReport,resumeState,execute,scopeFromRun} from '../server/claude-workflows.mjs';
 
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 function fixture(t) {
@@ -47,6 +47,32 @@ test('新一轮拒绝覆盖目录，其他项目任务不能取得已有锁',t=>
   const {runDir,project}=fixture(t);
   assert.throws(()=>createState({runDir,project,source:'/tmp',models:{},start:'environment'}),/独立产物目录/);
   assert.throws(()=>createState({runDir,project,source:'/tmp',models:{},start:'visual'}),/EEXIST/);
+});
+test('工作流保存审计范围并默认整仓',t=>{
+  const {file}=fixture(t);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).scope,{mode:'full',base:'',head:'',compareBase:false});
+  const project='workflow-scope-'+randomUUID(),runDir=path.join(repo,'runs',project,'one');
+  t.after(()=>{fs.rmSync(path.dirname(runDir),{recursive:true,force:true});fs.rmSync(path.join(repo,'runs',`.node-retry-${project}.lock`),{recursive:true,force:true});});
+  const scoped=createState({runDir,project,source:'/tmp',models:{},start:'visual',scope:{mode:'commit',base:'abc',head:'def',compareBase:true}});
+  assert.deepEqual(JSON.parse(fs.readFileSync(scoped)).scope,{mode:'commit',base:'abc',head:'def',compareBase:true});
+  const fallback='workflow-badscope-'+randomUUID(),badDir=path.join(repo,'runs',fallback,'one');
+  t.after(()=>{fs.rmSync(path.dirname(badDir),{recursive:true,force:true});fs.rmSync(path.join(repo,'runs',`.node-retry-${fallback}.lock`),{recursive:true,force:true});});
+  const normalized=createState({runDir:badDir,project:fallback,source:'/tmp',models:{},start:'visual',scope:{mode:'unknown'}});
+  assert.deepEqual(JSON.parse(fs.readFileSync(normalized)).scope,{mode:'full',base:'',head:'',compareBase:false});
+});
+
+
+test('工作流从运行目录读取审计范围，供重跑和级联沿用',t=>{
+  const {runDir}=fixture(t);
+  assert.equal(scopeFromRun(runDir),undefined);
+  fs.writeFileSync(path.join(runDir,'scope.json'),JSON.stringify({mode:'commit',base:'aaa',head:'bbb',compare_base:true}));
+  assert.deepEqual(scopeFromRun(runDir),{mode:'commit',base:'aaa',head:'bbb',compareBase:true});
+  fs.rmSync(path.join(runDir,'scope.json'));
+  fs.mkdirSync(path.join(`${runDir}.meta`,'scope'),{recursive:true});
+  fs.writeFileSync(path.join(`${runDir}.meta`,'scope','scope.json'),JSON.stringify({mode:'branch',base:'main',head:'HEAD'}));
+  assert.deepEqual(scopeFromRun(runDir),{mode:'branch',base:'main',head:'HEAD',compareBase:false});
+  fs.writeFileSync(path.join(`${runDir}.meta`,'scope','scope.json'),JSON.stringify({mode:'unknown'}));
+  assert.equal(scopeFromRun(runDir),undefined);
 });
 
 

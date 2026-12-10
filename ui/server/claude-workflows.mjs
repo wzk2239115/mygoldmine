@@ -229,7 +229,7 @@ export async function execute(state,node,file) {
       if(job.orchestratorMode==='rescan') {
         const prepared=await command(process.env.PYTHON || 'python3',['scripts/stages/prepare_orchestrator_rescan.py','--run-dir',state.runDir,'--archive',archive,'--project',state.project],{log});
         if(prepared!==0)throw Error('无法归档第二阶段历史产物');
-        code=await command('bash',['run.sh','--supervise','--target',state.source,'--project',state.project,'--run-dir',state.runDir,'--image',state.image,'--skip-env','--skip-visual','--skip-verify','--skip-redteam','--skip-mining-repair',...flags],{log:path.join(job.root,'worker.log'),env:{...process.env,WORKFLOW_ENV_IMAGE:state.image}});
+        code=await command('bash',['run.sh','--supervise','--target',state.source,'--project',state.project,'--run-dir',state.runDir,'--image',state.image,'--skip-env','--skip-visual','--skip-verify','--skip-redteam','--skip-mining-repair',...scopeArgs(state.scope),...flags],{log:path.join(job.root,'worker.log'),env:{...process.env,WORKFLOW_ENV_IMAGE:state.image}});
       } else code=await command(process.env.PYTHON || 'python3',['scripts/stages/repair_orchestrator.py','--run-dir',state.runDir,'--archive',archive,'--project',state.project,'--model',model || ''],{log:path.join(job.root,'worker.log'),timeout:((Number(process.env.ORCHESTRATOR_REPAIR_TIMEOUT)||1800)+60)*1000});
       if(code!==0) {
         write(state.initialJob,{...job,status:'failed',resultStatus:'failed',error:'编排产物修复失败，请查看修复日志',endedAt:new Date().toISOString()});
@@ -241,7 +241,7 @@ export async function execute(state,node,file) {
         throw Error('恢复报告已失效，不能跳过第二阶段');
       code=recovery.exitCode;
     } else {
-      code=await command('bash',['run.sh','--supervise','--target',state.source,'--project',state.project,'--run-dir',state.runDir,'--image',state.image,'--skip-env','--skip-visual','--skip-verify','--skip-redteam','--skip-mining-repair',...flags],{log,env:{...process.env,WORKFLOW_ENV_IMAGE:state.image}});
+      code=await command('bash',['run.sh','--supervise','--target',state.source,'--project',state.project,'--run-dir',state.runDir,'--image',state.image,'--skip-env','--skip-visual','--skip-verify','--skip-redteam','--skip-mining-repair',...scopeArgs(state.scope),...flags],{log,env:{...process.env,WORKFLOW_ENV_IMAGE:state.image}});
     }
     if(!fs.existsSync(path.join(state.runDir,'audit-report.json'))) {
       const recovery=checkedRecoveryRun(state);
@@ -251,7 +251,7 @@ export async function execute(state,node,file) {
     }
     if(code!==0 && !fs.existsSync(path.join(state.runDir,'audit-report.json')))throw Error('审计编排失败');
     sourceReport(state);
-    if(await command(process.env.PYTHON || 'python3',['scripts/mine/check_report.py','--report',path.join(state.runDir,'audit-report.json'),'--project',state.project,'--output',path.join(state.runDir,'report-quality.json'),'--fail-missing','--fail-language'],{log})!==0)throw Error('审计产物未通过完整性检查');
+    if(await command(process.env.PYTHON || 'python3',['scripts/mine/check_report.py','--report',path.join(state.runDir,'audit-report.json'),'--project',state.project,'--scope-file',path.join(state.runDir,'scope.json'),'--output',path.join(state.runDir,'report-quality.json'),'--fail-missing','--fail-language'],{log})!==0)throw Error('审计产物未通过完整性检查');
     const delivery=acceptedStageDelivery('orchestrator',state.runDir);receipt.delivery=delivery;
     const status=read(state.runDir+'.meta/status.json') || {};
     write(state.runDir+'.meta/status.json',{...status,env_image:state.image,target:state.source});
@@ -368,7 +368,37 @@ export function requestStep(file,node) {
   return {node,status:'running'};
 }
 
-export function createState({runDir,source,project,models,image='mygoldmine:dev',start='environment',initialJob,lock,cycleId}) {
+export function scopeFromRun(runDir) {
+  for (const file of [path.join(runDir,'scope.json'),path.join(`${runDir}.meta`,'scope','scope.json')]) {
+    const value=read(file);
+    if(value && ['full','commit','range','branch'].includes(value.mode)) {
+      return {mode:value.mode,base:value.base || '',head:value.head || '',compareBase:Boolean(value.compare_base)};
+    }
+  }
+  return undefined;
+}
+
+function normalizeScope(scope) {
+  const input = scope && typeof scope === 'object' ? scope : {};
+  const mode = ['full', 'commit', 'range', 'branch'].includes(input.mode) ? input.mode : 'full';
+  return {
+    mode,
+    base: typeof input.base === 'string' ? input.base.trim() : '',
+    head: typeof input.head === 'string' ? input.head.trim() : '',
+    compareBase: input.compareBase === true
+  };
+}
+
+function scopeArgs(scope) {
+  const normalized = normalizeScope(scope);
+  const args = ['--scope-mode', normalized.mode];
+  if (normalized.base) args.push('--scope-base', normalized.base);
+  if (normalized.head) args.push('--scope-head', normalized.head);
+  if (normalized.compareBase) args.push('--compare-base');
+  return args;
+}
+
+export function createState({runDir,source,project,models,image='mygoldmine:dev',start='environment',initialJob,lock,cycleId,scope}) {
   runDir=path.resolve(runDir);
   if(!under(runDir,path.join(repo,'runs',project)) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/.test(project) || !stages.includes(start))throw Error('工作流参数无效');
   const cycle=path.join(repo,'runs',`.learning-cycle-${project}.lock`);
@@ -383,7 +413,8 @@ export function createState({runDir,source,project,models,image='mygoldmine:dev'
   const baselineFile=path.join(folder,'stage-skills-baseline.json'),baseline=read(path.join(repo,'rsi/stage-skills/active.json')) || {};
   write(baselineFile,baseline);
   models={audit:'360-proxy/deepseek/deepseek-v4.1-flash',...models};
-  const state={id,baselineFile,engine:'claude-workflow',status:'running',repoRoot:repo,runDir,source,project,models,image,start,steps:stages.slice(stages.indexOf(start)),receipts:[],lock,initialJob,startedAt:new Date().toISOString()};
+  const normalizedScope=normalizeScope(scope);
+  const state={id,baselineFile,engine:'claude-workflow',status:'running',repoRoot:repo,runDir,source,project,models,image,start,scope:normalizedScope,steps:stages.slice(stages.indexOf(start)),receipts:[],lock,initialJob,startedAt:new Date().toISOString()};
   write(path.join(lock,'workflow-owner.json'),{id,file});save(file,state);
   if(start==='environment')write(runDir+'.meta/status.json',{project,target:source,env_image:image,state:'starting',run_dir:runDir,started_at:state.startedAt});
   return file;
@@ -559,7 +590,8 @@ if(process.argv[1] && path.resolve(process.argv[1])===self) {
     else if(process.argv[2]==='--step')console.log(JSON.stringify(await step(process.argv[3],process.argv[5])));
     else if(process.argv[2]==='--chain') {
       const initial=process.argv[3],job=read(initial),runDir=path.resolve(job.root,'../../..').replace(/\.meta$/,'');
-      const file=createState({runDir,source:job.source,project:job.project,models:job.models,image:job.image,start:job.node,initialJob:initial,lock:job.lock});
+      const scope=job.scope || scopeFromRun(runDir);
+      const file=createState({runDir,source:job.source,project:job.project,models:job.models,image:job.image,start:job.node,initialJob:initial,lock:job.lock,scope});
       process.exitCode=(await coordinate(file)).status==='completed'?0:1;
     } else if(process.argv[2]==='--coordinate') {
       process.exitCode=(await coordinate(process.argv[3])).status==='completed'?0:1;

@@ -6925,6 +6925,35 @@ body {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
 }
 
+.project-import-scope {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 0;
+  padding: 4px;
+  background: var(--paper-2);
+  border-radius: 9px;
+}
+
+.project-import-scope button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+
+.project-import-scope button.is-active {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--line);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
 .project-import-field {
   display: grid;
   gap: 7px;
@@ -7484,6 +7513,7 @@ button.agentic-node:focus-visible {
 .project-import-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-right: 4px; }
 .project-import-dialog .project-import-types { margin-bottom: 12px; }
 .project-import-dialog .project-import-types button { padding: 7px; }
+.project-import-dialog .project-import-scope button { padding: 7px; }
 .project-import-dialog .project-import-field { gap: 5px; margin-bottom: 12px; }
 .project-import-dialog .project-import-field input,
 .project-import-dialog .project-import-field select { padding: 8px 10px; }

@@ -31,6 +31,22 @@ test('独立重跑隔离产物、拒绝并发并保留原始输入', async t => 
  assert.ok(listAgenticTraces(run,'visual').some(trace=>trace.id===`${started.id}-worker`));
 });
 
+test('节点重跑沿用原运行的审计范围', async t => {
+  const repoRoot=fs.mkdtempSync(path.join(os.tmpdir(),'node-retry-scope-'));
+  t.after(()=>fs.rmSync(repoRoot,{recursive:true,force:true}));
+  const runDir=path.join(repoRoot,'runs/demo/one');fs.mkdirSync(runDir,{recursive:true});
+  fs.writeFileSync(path.join(runDir,'audit-report.json'),JSON.stringify({findings:[]}));
+  fs.writeFileSync(path.join(runDir,'scope.json'),JSON.stringify({mode:'commit',base:'aaa',head:'bbb',compare_base:true}));
+  const dir=path.join(repoRoot,'scripts/mine');fs.mkdirSync(dir,{recursive:true});
+  fs.writeFileSync(path.join(dir,'visual_report.sh'),'exit 1\n');
+  const started=startNodeRetry({repoRoot,run:{runDir,project:'demo',runId:'one',isLive:false},node:'visual',models:{audit:'test'}});
+  const attempt=JSON.parse(fs.readFileSync(path.join(`${runDir}.meta`,'node-retries','visual',started.id,'attempt.json')));
+  assert.deepEqual(attempt.scope,{mode:'commit',base:'aaa',head:'bbb',compareBase:true});
+  let latest;
+  for(let i=0;i<100;i++) {latest=nodeAttempts(runDir,'visual')[0];if(latest.status!=='running')break;await new Promise(r=>setTimeout(r,50));}
+  assert.equal(latest.status,'completed');
+});
+
 test('POC 验证重跑进程正常退出但候选全部受阻时保留受阻状态', async t => {
  const repoRoot=fs.mkdtempSync(path.join(os.tmpdir(),'node-retry-blocked-'));
  t.after(()=>fs.rmSync(repoRoot,{recursive:true,force:true}));
