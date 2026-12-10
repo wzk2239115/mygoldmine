@@ -1,0 +1,43 @@
+{
+  "schema_version": "1",
+  "project": "langflow",
+  "source": "/Users/wzk/Desktop/mygoldmine/targets/langflow",
+  "commit": "0134485",
+  "image": "mygoldmine/env:langflow-0134485",
+  "base_image": "mygoldmine:dev",
+  "mode": "auto",
+  "env_status": "partial",
+  "built_at": "2026-12-10T05:22:53Z",
+  "image_id": "sha256:deae13d4a61e804b571dc2ffe33cc163070784ba80da0e860674328b6a96f0f2",
+  "build_exit_code": 0,
+  "build_log": "/Users/wzk/Desktop/mygoldmine/env/langflow/build.log",
+  "detected": {
+    "languages": [
+      "python",
+      "node"
+    ],
+    "system_packages": []
+  },
+  "install_commands": [
+    {
+      "lang": "python",
+      "cmd": "python3 -m pip install --no-cache-dir -e . --no-deps"
+    },
+    {
+      "lang": "node",
+      "cmd": "cd '/opt/target/src/frontend' && npm ci --ignore-scripts"
+    }
+  ],
+  "limitations": [
+    "默认不启用 GPU；GPU/CUDA 路径无法验证（需要 --gpus all 的专用环境）",
+    "未提供外部依赖服务（数据库、Ray 集群、对象存储等）",
+    "auto 模式为静态/导入级环境，不代表可完整启动服务"
+  ],
+  "partial_reasons": [
+    "Python 只做 editable --no-deps，运行时依赖未完整安装",
+    "Node 安装跳过 lifecycle scripts（--ignore-scripts）"
+  ],
+  "workdir": "/opt/target",
+  "run_script": "/Users/wzk/Desktop/mygoldmine/env/langflow/run.sh",
+  "test_script": "/Users/wzk/Desktop/mygoldmine/env/langflow/test.sh"
+}
