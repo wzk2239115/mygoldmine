@@ -820,13 +820,27 @@ export async function listLocalRefs(requestedPath = '', { limit = 30 } = {}, { e
     const [sha, short, committedAt, message] = line.split('\x1f');
     return sha ? { sha, short: short || sha.slice(0, 8), committedAt: committedAt || '', message: message || '', } : null;
   }).filter(Boolean);
+  let branchList = [...branches.values()].sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true }));
+  if (!branchList.length) {
+    const remote = await git('remote', 'get-url', 'origin');
+    if (remote) {
+      const result = await execute('git', ['-C', resolved, 'ls-remote', '--heads', 'origin'], { timeout: 25000 });
+      if (result.code === 0) {
+        branchList = String(result.stdout || '').split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+          const [sha, refname] = line.split('\t');
+          if (!sha || !refname?.startsWith('refs/heads/')) return null;
+          return { name: refname.slice('refs/heads/'.length), sha, date: '', subject: '', local: false };
+        }).filter(Boolean).sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true }));
+      }
+    }
+  }
   return {
     path: resolved,
     isGit: true,
     head,
     branch: branch === 'HEAD' ? 'detached' : branch,
     shallow: shallow === 'true',
-    branches: [...branches.values()].sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true })),
+    branches: branchList,
     tags,
     commits
   };

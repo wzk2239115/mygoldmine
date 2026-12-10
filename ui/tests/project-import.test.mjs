@@ -196,6 +196,26 @@ test('本地仓库版本列表可读取真实分支', async () => {
   await fsp.rm(repoRoot, { recursive: true, force: true });
 });
 
+test('没有本地分支时从远端读取分支列表', async () => {
+  const { repoRoot, source } = await fixture();
+  const execute = async (command, args) => {
+    if (args.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('--abbrev-ref')) return { code: 0, stdout: 'HEAD\n', stderr: '' };
+    if (args.includes('--is-shallow-repository')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('for-each-ref')) return { code: 0, stdout: '', stderr: '' };
+    if (args.includes('log')) return { code: 0, stdout: '', stderr: '' };
+    if (args.includes('ls-remote')) {
+      return { code: 0, stdout: `${'d'.repeat(40)}\trefs/heads/main\n${'e'.repeat(40)}\trefs/heads/release\n`, stderr: '' };
+    }
+    if (args.includes('get-url')) return { code: 0, stdout: 'https://github.com/acme/local.git\n', stderr: '' };
+    if (args.includes('HEAD')) return { code: 0, stdout: `${'d'.repeat(40)}\n`, stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const info = await listLocalRefs(source, {}, { execute });
+  assert.deepEqual(info.branches.map((branch) => [branch.name, branch.local]), [['main', false], ['release', false]]);
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
 test('本地仓库按所选分支切换后启动审计', async () => {
   const { repoRoot, source } = await fixture();
   const calls = [];
