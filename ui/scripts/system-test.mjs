@@ -445,7 +445,8 @@ async function main(root, fixture, receiptTestKey) {
     assert.equal(await cdp.evaluate("document.querySelectorAll('.project-import-scope button').length"), 3);
     assert.equal(await cdp.evaluate("document.querySelector('.project-import-scope button[aria-pressed=\"true\"]').innerText"), '此提交');
     await cdp.evaluate("document.querySelectorAll('.project-import-types button')[1].click()");
-    assert.equal(await cdp.evaluate("document.querySelectorAll('.project-import-scope').length"), 0);
+    assert.equal(await cdp.evaluate("document.querySelectorAll('.project-import-scope button').length"), 3);
+    assert.equal(await cdp.evaluate("document.querySelector('.project-import-scope button[aria-pressed=\"true\"]').innerText"), '此提交');
     await cdp.evaluate("document.querySelector('.project-directory-picker-trigger').click()");
     for (let index = 0; index < 30; index += 1) {
       if (await cdp.evaluate("document.querySelector('.directory-selection-path')?.innerText.startsWith('/')")) break;

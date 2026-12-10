@@ -264,6 +264,17 @@ export function createProjectImporter({
         throw new ProjectImportError('本地目录不存在或不可读取');
       }
       sourceUrl = sanitizedRemote(await gitValue(run, target, ['remote', 'get-url', 'origin']));
+      if (request.auditScope !== 'full') {
+        const inside = await gitValue(run, target, ['rev-parse', '--is-inside-work-tree']);
+        if (inside !== 'true') {
+          throw new ProjectImportError('本地目录不是 Git 仓库，无法按提交或分支范围审计；请选择整仓范围', 409);
+        }
+        const head = await gitValue(run, target, ['rev-parse', '--verify', 'HEAD']);
+        if (!head) {
+          throw new ProjectImportError('本地目录没有有效提交，无法按提交或分支范围审计；请选择整仓范围', 409);
+        }
+        progress(`本地仓库当前提交：${head.slice(0, 8)}`);
+      }
     } else {
       target = path.join(targetsRoot, request.project);
       await fsp.mkdir(targetsRoot, { recursive: true });
@@ -662,6 +673,38 @@ export async function browseServerDirectory(requestedPath = '') {
     home: os.homedir(),
     directories: visible.map((name) => ({ name, path: path.join(current, name) })),
     hasMore: names.length > visible.length
+  };
+}
+
+export async function inspectLocalRepo(requestedPath = '', { execute = executeProcess } = {}) {
+  const requested = text(requestedPath, 1000);
+  if (!requested || !path.isAbsolute(requested)) throw new ProjectImportError('本地目录需要服务器上的绝对路径');
+  let resolved;
+  try {
+    resolved = await fsp.realpath(requested);
+    if (!(await fsp.stat(resolved)).isDirectory()) throw new Error('not a directory');
+  } catch {
+    throw new ProjectImportError('目录不存在或不可读取', 404);
+  }
+  const git = async (...args) => {
+    const result = await execute('git', ['-C', resolved, ...args], { timeout: 15000 });
+    return result.code === 0 ? result.stdout.trim() : '';
+  };
+  const inside = await git('rev-parse', '--is-inside-work-tree');
+  if (inside !== 'true') return { path: resolved, isGit: false };
+  const [root, head, branch, shallow] = await Promise.all([
+    git('rev-parse', '--show-toplevel'),
+    git('rev-parse', '--verify', 'HEAD'),
+    git('rev-parse', '--abbrev-ref', 'HEAD'),
+    git('rev-parse', '--is-shallow-repository')
+  ]);
+  return {
+    path: resolved,
+    isGit: true,
+    root: root || resolved,
+    head,
+    branch: branch === 'HEAD' ? 'detached' : branch,
+    shallow: shallow === 'true'
   };
 }
 

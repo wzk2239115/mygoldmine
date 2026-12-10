@@ -7533,6 +7533,8 @@ button.agentic-node:focus-visible {
 }
 
 .directory-server-hint { margin: -5px 0 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.project-import-repo-state { margin: -4px 0 12px; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.project-import-repo-state code { padding: 1px 4px; border-radius: 4px; background: var(--paper-3); color: var(--ink-soft); font-size: 10px; }
 .project-import-dialog .directory-browser { padding: 10px; margin: 0 0 12px; }
 .directory-breadcrumbs { display: flex; align-items: center; gap: 2px; overflow-x: auto; margin: 0 0 8px; white-space: nowrap; }
 .directory-breadcrumbs > span { display: inline-flex; align-items: center; gap: 2px; }

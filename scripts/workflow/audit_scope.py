@@ -54,6 +54,73 @@ def rev_parse(target, ref):
     return result.stdout.decode("utf-8", "replace").strip()
 
 
+def is_shallow(target):
+    result = _git(target, ["rev-parse", "--is-shallow-repository"])
+    return (
+        result.returncode == 0
+        and result.stdout.decode("utf-8", "replace").strip() == "true"
+    )
+
+
+def parent_of(target, head):
+    """可遍历时的父提交（受浅克隆边界影响）。"""
+    result = _git(target, ["rev-parse", "--verify", "--quiet", f"{head}^1"])
+    if result.returncode != 0:
+        return ""
+    return result.stdout.decode("utf-8", "replace").strip()
+
+
+def parent_from_object(target, head):
+    """直接从提交对象读取第一父提交，浅克隆也能拿到编号。"""
+    result = _git(target, ["cat-file", "-p", head])
+    if result.returncode != 0:
+        return ""
+    for line in result.stdout.split(b"\n"):
+        if line.startswith(b"parent "):
+            return line[len(b"parent "):].decode("utf-8", "replace").strip()
+    return ""
+
+
+def fetch_commit(target, sha):
+    """只补取目标父提交本身（深度 1），避免拉取整段历史。
+
+    默认走干净代理配置，避免环境代理变量劫持对公开仓库的拉取。
+    """
+    print(f"[scope] 浅克隆缺少父提交，正在补取 {sha[:10]}", file=sys.stderr)
+    result = _git(
+        target,
+        [
+            "-c", "http.proxy=", "-c", "https.proxy=",
+            "fetch", "--depth", "1", "--no-tags", "origin", sha,
+        ],
+        timeout=600,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        print(f"[scope] 补取父提交失败：{detail[-1] if detail else '未知错误'}", file=sys.stderr)
+        return False
+    return True
+
+
+def resolve_commit_base(target, head):
+    """返回 (base_sha, merge_base, reason)。浅克隆先补父提交再判断是否首提交。"""
+    sha = parent_of(target, head)
+    if sha:
+        return sha, sha, ""
+    parent = parent_from_object(target, head)
+    if not parent:
+        return "", "", "目标提交没有父提交（首次提交）"
+    if rev_parse(target, f"{parent}^{{commit}}"):
+        return parent, parent, ""
+    if not is_shallow(target):
+        raise ScopeError("目标提交的父对象缺失，仓库可能已损坏；请重新克隆")
+    if fetch_commit(target, parent):
+        return parent, parent, ""
+    raise ScopeError(
+        "浅克隆缺少父提交且补全历史失败；请先执行 git fetch --unshallow，或改用整仓范围"
+    )
+
+
 def default_base_ref(target):
     result = _git(target, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
     if result.returncode == 0:
@@ -72,27 +139,37 @@ def resolve_base(target, mode, base, head):
         sha = rev_parse(target, base)
         if not sha:
             missing = base if base else "未填写"
+            if base and is_shallow(target):
+                return (
+                    "",
+                    "",
+                    f"浅克隆中不存在基线引用 {missing}；请先执行 git fetch --unshallow，或改用整仓范围",
+                )
             return "", "", f"基线引用不存在：{missing}"
         return sha, sha, ""
     if mode == "branch":
         ref = base or default_base_ref(target)
         if not ref:
+            if is_shallow(target):
+                return "", "", "浅克隆中没有可比较的基础分支；请先执行 git fetch --unshallow，或改用此提交/整仓范围"
             return "", "", "未找到可比较的基础分支"
         if not rev_parse(target, ref):
+            if is_shallow(target):
+                return "", "", f"浅克隆中不存在基础分支 {ref}；请先执行 git fetch --unshallow，或改用此提交/整仓范围"
             return "", "", f"基础分支不存在：{ref}"
         result = _git(target, ["merge-base", ref, head])
         if result.returncode != 0:
+            if is_shallow(target):
+                return "", "", f"浅克隆缺少共同历史，无法计算 {ref} 与目标提交的合并基点；请先执行 git fetch --unshallow"
             return "", "", f"无法计算 {ref} 与目标提交的合并基点"
         merge = result.stdout.decode("utf-8", "replace").strip()
         if not merge:
+            if is_shallow(target):
+                return "", "", f"浅克隆缺少共同历史，无法计算 {ref} 与目标提交的合并基点；请先执行 git fetch --unshallow"
             return "", "", f"无法计算 {ref} 与目标提交的合并基点"
         return merge, merge, ""
     if mode == "commit":
-        result = _git(target, ["rev-parse", "--verify", "--quiet", f"{head}^1"])
-        if result.returncode != 0:
-            return "", "", "目标提交没有父提交（首次提交）"
-        sha = result.stdout.decode("utf-8", "replace").strip()
-        return (sha, sha, "") if sha else ("", "", "目标提交没有父提交（首次提交）")
+        return resolve_commit_base(target, head)
     return "", "", ""
 
 

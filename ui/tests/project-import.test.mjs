@@ -8,6 +8,7 @@ import {
   createGithubBranchLister,
   createGithubCommitLister,
   createProjectImporter,
+  inspectLocalRepo,
   normalizeProjectId,
   parseProjectImport
 } from '../server/project-import.mjs';
@@ -74,6 +75,60 @@ test('本地导入登记当前目录并调用完整审计主流程', async () =>
   const manifest = JSON.parse(await fsp.readFile(path.join(repoRoot, 'targets', 'manifest.json'), 'utf8'));
   assert.equal(manifest.projects['local-project'].action, 'imported-local');
   assert.equal(manifest.projects['local-project'].commit, 'abc123');
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
+test('本地 Git 目录可按当前提交范围审计', async () => {
+  const { repoRoot, source } = await fixture();
+  const calls = [];
+  const execute = async (command, args) => {
+    calls.push([command, args]);
+    if (args.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('origin')) return { code: 0, stdout: 'https://github.com/acme/local.git\n', stderr: '' };
+    if (args.includes('HEAD') && args.includes('--abbrev-ref')) return { code: 0, stdout: 'main\n', stderr: '' };
+    if (args.includes('HEAD')) return { code: 0, stdout: 'abc123\n', stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const importer = createProjectImporter({ repoRoot, execute, now: () => new Date('2026-11-03T04:05:06.000Z') });
+  const result = await importer.import({ kind: 'local', source, project: 'local-commit', auditScope: 'commit' });
+  const start = calls.find(([command]) => command === 'bash');
+  assert.deepEqual(start[1], [
+    path.join(repoRoot, 'run.sh'), source,
+    '--project', 'local-commit', '--run-dir', result.runDir,
+    '--scope-mode', 'commit'
+  ]);
+  assert.equal(start[1].includes('--scope-head'), false);
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
+test('本地目录不是 Git 仓库时拒绝提交范围并提示整仓', async () => {
+  const { repoRoot, source } = await fixture();
+  const importer = createProjectImporter({ repoRoot, execute: async (command, args) => {
+    if (args.includes('--is-inside-work-tree')) return { code: 128, stdout: '', stderr: 'not a repo' };
+    return { code: 0, stdout: '', stderr: '' };
+  }});
+  await assert.rejects(importer.import({ kind: 'local', source, project: 'local-plain', auditScope: 'commit' }), /不是 Git 仓库/);
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
+test('本地仓库信息读取当前提交并识别非 Git 目录', async () => {
+  const { repoRoot, source } = await fixture();
+  const execute = async (command, args) => {
+    if (args.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('--show-toplevel')) return { code: 0, stdout: `${source}\n`, stderr: '' };
+    if (args.includes('--abbrev-ref')) return { code: 0, stdout: 'main\n', stderr: '' };
+    if (args.includes('--is-shallow-repository')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('HEAD')) return { code: 0, stdout: 'abc123\n', stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const info = await inspectLocalRepo(source, { execute });
+  assert.equal(info.isGit, true);
+  assert.equal(info.head, 'abc123');
+  assert.equal(info.branch, 'main');
+  assert.equal(info.shallow, true);
+  const plain = await inspectLocalRepo(source, { execute: async () => ({ code: 128, stdout: '', stderr: 'not a repo' }) });
+  assert.deepEqual(plain, { path: source, isGit: false });
+  await assert.rejects(inspectLocalRepo('relative/path', { execute }), /绝对路径/);
   await fsp.rm(repoRoot, { recursive: true, force: true });
 });
 

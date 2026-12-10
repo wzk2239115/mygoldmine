@@ -18,6 +18,9 @@ export default function ProjectImport({ onImported }) {
   const [commitsError, setCommitsError] = useState('');
   const [commitsHasMore, setCommitsHasMore] = useState(false);
   const [commitReload, setCommitReload] = useState(0);
+  const [localRepo, setLocalRepo] = useState(null);
+  const [localRepoLoading, setLocalRepoLoading] = useState(false);
+  const [localRepoError, setLocalRepoError] = useState('');
   const sourceByKind = useRef({ github: '', local: '' });
   const [pickerQuery, setPickerQuery] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -45,6 +48,34 @@ export default function ProjectImport({ onImported }) {
   const importController = useRef(null);
   const commitRequest = useRef(0);
   const directoryRequest = useRef(0);
+  const localRepoRequest = useRef(0);
+
+  useEffect(() => {
+    const requestId = ++localRepoRequest.current;
+    setLocalRepo(null);
+    setLocalRepoError('');
+    setLocalRepoLoading(false);
+    const target = source.trim();
+    if (!open || kind !== 'local' || !target.startsWith('/')) return undefined;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setLocalRepoLoading(true);
+      try {
+        const payload = await api.localRepo(target);
+        if (cancelled || requestId !== localRepoRequest.current) return;
+        setLocalRepo(payload);
+        if (!payload.isGit || !payload.head) setAuditScope('full');
+      } catch (loadError) {
+        if (!cancelled && requestId === localRepoRequest.current) setLocalRepoError(loadError.message);
+      } finally {
+        if (!cancelled && requestId === localRepoRequest.current) setLocalRepoLoading(false);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, kind, source]);
 
   useEffect(() => {
     const requestId = ++commitRequest.current;
@@ -124,7 +155,7 @@ export default function ProjectImport({ onImported }) {
     const nextSource = sourceByKind.current[nextKind];
     setKind(nextKind);
     setSource(nextSource);
-    setAuditScope(nextKind === 'github' ? 'commit' : 'full');
+    setAuditScope('commit');
     setError('');
     setImportInfo([]);
     directoryRequest.current += 1;
@@ -132,6 +163,7 @@ export default function ProjectImport({ onImported }) {
     if (nextKind === 'local') loadDirectory(nextSource.startsWith('/') ? nextSource : '');
   };
   const visibleDirectories = pickerEntries.filter((entry) => entry.name.toLocaleLowerCase().includes(pickerQuery.trim().toLocaleLowerCase()));
+  const localNotGit = kind === 'local' && Boolean(localRepo) && (!localRepo.isGit || !localRepo.head);
 
   const close = () => {
     if (busy) { importController.current?.abort(); return; }
@@ -149,9 +181,7 @@ export default function ProjectImport({ onImported }) {
     setImportInfo([]);
     setError('');
     try {
-      const scope = kind === 'github'
-        ? { auditScope, scopeBase: auditScope === 'branch' ? scopeBase : '' }
-        : { auditScope: 'full' };
+      const scope = { auditScope, scopeBase: auditScope === 'branch' ? scopeBase : '' };
       const result = await api.importWithProgress({ kind, source, project, commit: kind === 'github' ? commit : '', ...scope }, (item) => {
         setImportInfo((current) => [...current, item].slice(-150));
       }, importController.current.signal);
@@ -225,6 +255,17 @@ export default function ProjectImport({ onImported }) {
                 </div>
               </div>
               {kind === 'local' ? <p className="directory-server-hint">浏览的是服务器上的目录，可直接填写路径或在下方选择。</p> : null}
+              {kind === 'local' && source.trim().startsWith('/') ? (
+                <p className="project-import-repo-state" aria-live="polite">
+                  {localRepoLoading ? '正在读取本地仓库版本…'
+                    : localRepoError ? `无法读取仓库信息：${localRepoError}`
+                      : localRepo?.isGit
+                        ? (localRepo.head
+                          ? <>当前提交 <code>{localRepo.head.slice(0, 8)}</code> · 分支 <code>{localRepo.branch}</code>{localRepo.shallow ? ' · 浅克隆，启动时会自动补取父提交' : ''}</>
+                          : '仓库还没有有效提交，只能按整仓审计。')
+                        : localRepo ? '非 Git 目录，只能按整仓审计。' : null}
+                </p>
+              ) : null}
               {kind === 'local' && pickerOpen ? (
                 <section className="directory-browser" aria-label="服务器目录选择器">
                   <header className="directory-browser-head">
@@ -300,36 +341,36 @@ export default function ProjectImport({ onImported }) {
                   {commitsError ? <small className="project-import-branch-error" role="alert">读取提交版本失败：{commitsError}，请重试。</small> : null}
                 </div>
               ) : null}
-              {kind === 'github' ? (
-                <div className="project-import-field">
-                  <span id="project-import-scope-label">审计范围</span>
-                  <div className="project-import-scope" role="group" aria-labelledby="project-import-scope-label">
-                    <button type="button" className={cx(auditScope === 'commit' && 'is-active')} aria-pressed={auditScope === 'commit'} disabled={busy} onClick={() => setAuditScope('commit')}>此提交</button>
-                    <button type="button" className={cx(auditScope === 'branch' && 'is-active')} aria-pressed={auditScope === 'branch'} disabled={busy} onClick={() => setAuditScope('branch')}>此分支</button>
-                    <button type="button" className={cx(auditScope === 'full' && 'is-active')} aria-pressed={auditScope === 'full'} disabled={busy} onClick={() => setAuditScope('full')}>整仓</button>
-                  </div>
-                  {auditScope === 'branch' ? (
-                    <input
-                      disabled={busy}
-                      value={scopeBase}
-                      onChange={(event) => setScopeBase(event.target.value)}
-                      placeholder="基础分支，例如 main；留空则使用默认分支"
-                      aria-label="基础分支"
-                    />
-                  ) : null}
-                  <small>
-                    {auditScope === 'commit'
-                      ? '只深入检查所选提交相对父提交的变更；未变更区域仅作上下文，不写成已覆盖。'
-                      : auditScope === 'branch'
-                        ? '以基础分支与所选提交的合并基点为基线，审计该分支的累计改动。'
-                        : '审计所选提交快照的整个仓库，不做差异归属。'}
-                  </small>
+              <div className="project-import-field">
+                <span id="project-import-scope-label">审计范围</span>
+                <div className="project-import-scope" role="group" aria-labelledby="project-import-scope-label">
+                  <button type="button" className={cx(auditScope === 'commit' && 'is-active')} aria-pressed={auditScope === 'commit'} disabled={busy || localNotGit} onClick={() => setAuditScope('commit')}>此提交</button>
+                  <button type="button" className={cx(auditScope === 'branch' && 'is-active')} aria-pressed={auditScope === 'branch'} disabled={busy || localNotGit} onClick={() => setAuditScope('branch')}>此分支</button>
+                  <button type="button" className={cx(auditScope === 'full' && 'is-active')} aria-pressed={auditScope === 'full'} disabled={busy} onClick={() => setAuditScope('full')}>整仓</button>
                 </div>
-              ) : null}
+                {auditScope === 'branch' ? (
+                  <input
+                    disabled={busy}
+                    value={scopeBase}
+                    onChange={(event) => setScopeBase(event.target.value)}
+                    placeholder="基础分支，例如 main；留空则使用默认分支"
+                    aria-label="基础分支"
+                  />
+                ) : null}
+                <small>
+                  {auditScope === 'commit'
+                    ? (kind === 'github'
+                      ? '只深入检查所选提交相对父提交的变更；未变更区域仅作上下文，不写成已覆盖。'
+                      : '只深入检查本地目录当前 HEAD 相对父提交的变更；未变更区域仅作上下文。')
+                    : auditScope === 'branch'
+                      ? '以基础分支与当前提交的合并基点为基线，审计累计改动。'
+                      : '审计当前提交快照的整个仓库，不做差异归属。'}
+                </small>
+              </div>
               <p className="project-import-note">
                 {kind === 'github'
                   ? '仅下载所选公开提交版本，不收集访问令牌。已有完整源码不会被覆盖，未完成下载会备份后重试。'
-                  : '按整仓范围直接审计服务器当前目录，不复制源码，也不切换分支。'}
+                  : '直接审计服务器当前目录的检出内容，不复制源码，也不切换分支；如需其他版本，请先在目录中检出对应提交。非 Git 目录请选择整仓。'}
               </p>
               {error ? <div className="project-import-error" role="alert">{error}</div> : null}
 

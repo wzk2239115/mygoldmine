@@ -61,6 +61,7 @@ export const api = {
   removeProject: (project) => request(`/api/targets/${encodeURIComponent(project)}`, { method: 'DELETE' }),
   board: () => request('/api/board?view=summary'),
   serverDirectories: (directory = '') => request(`/api/targets/browse${directory ? `?path=${encodeURIComponent(directory)}` : ''}`),
+  localRepo: (directory) => request('/api/targets/local-repo', { method: 'POST', body: JSON.stringify({ path: directory }) }),
   githubCommits: (source, { page = 1, limit = 10 } = {}) => request('/api/targets/github-commits', { method: 'POST', body: JSON.stringify({ source, page, limit }) }),
   githubBranches: (source, { offset = 0, limit = 10 } = {}) => request('/api/targets/github-branches', {
     method: 'POST',

@@ -68,6 +68,48 @@ def test_first_commit_degrades_without_base(tmp_path):
     assert "没有父提交" in audit_scope.brief(scope)
 
 
+def test_shallow_commit_scope_deepens_to_reach_parent(tmp_path):
+    origin = make_repo(tmp_path / "origin")
+    (origin / "app.py").write_text("a = 1\n", encoding="utf-8")
+    base = commit(origin, "base")
+    (origin / "app.py").write_text("a = 1\nb = 2\n", encoding="utf-8")
+    head = commit(origin, "head")
+    clone = tmp_path / "clone"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", origin.as_uri(), str(clone)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert git(clone, "rev-parse", "--is-shallow-repository") == "true"
+
+    scope = audit_scope.write_scope(clone, tmp_path / "out", mode="commit")
+
+    assert scope["base"] == base
+    assert scope["head"] == head
+    assert scope["base_available"] is True
+    assert [item["path"] for item in scope["files"]] == ["app.py"]
+
+
+def test_shallow_commit_scope_fails_when_parent_cannot_be_fetched(tmp_path):
+    origin = make_repo(tmp_path / "origin")
+    (origin / "app.py").write_text("a = 1\n", encoding="utf-8")
+    commit(origin, "base")
+    (origin / "app.py").write_text("a = 1\nb = 2\n", encoding="utf-8")
+    commit(origin, "head")
+    clone = tmp_path / "clone"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", origin.as_uri(), str(clone)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    git(clone, "remote", "remove", "origin")
+
+    with pytest.raises(audit_scope.ScopeError, match="补全历史失败"):
+        audit_scope.write_scope(clone, tmp_path / "out", mode="commit")
+
+
 def test_range_scope_uses_given_base(tmp_path):
     repo = make_repo(tmp_path / "repo")
     (repo / "app.py").write_text("a = 1\n", encoding="utf-8")
