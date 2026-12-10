@@ -3,6 +3,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 import {nodeAttempts} from './node-retries.mjs';
 
 const specs={
@@ -17,7 +18,7 @@ const specs={
 };
 const extensions=new Set(['.md','.json','.png','.jpg','.jpeg','.webp','.svg']);
 export function listNodeArtifacts(run,node) {
- if(!specs[node])return [];
+ if(!Object.hasOwn(specs,node))return [];
  const attempt=nodeAttempts(run.runDir,node).at(-1);
  const roots=[{root:run.runDir,label:'原始运行'}];
  if(attempt?.workspace)roots.unshift({root:attempt.workspace,label:'最近重跑'});
@@ -59,10 +60,10 @@ function descriptorPath(fd) {
  throw Error('当前系统尚不支持安全读取产物');
 }
 export function openArtifact(item) {
- const fd=fs.openSync(item.file,fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+ const fd=fs.openSync(item.file,fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
  try {
   const actual=descriptorPath(fd);
-  if(!actual.startsWith(item.root+path.sep) || !fs.fstatSync(fd).isFile())throw Error('产物路径已改变，请刷新后重试');
+  if(actual!==item.file || !actual.startsWith(item.root+path.sep) || !fs.fstatSync(fd).isFile())throw Error('产物路径已改变，请刷新后重试');
   return fd;
  }catch(error){fs.closeSync(fd);throw error;}
 }
@@ -71,6 +72,65 @@ export function artifactText(item) {
  const fd=openArtifact(item);
  try {const buffer=Buffer.alloc(Math.min(item.size,limit));const count=fs.readSync(fd,buffer,0,buffer.length,0);return {text:buffer.subarray(0,count).toString('utf8'),truncated:item.size>limit};}
  finally{fs.closeSync(fd);}
+}
+
+const readArtifact = promisify(fs.read);
+const statArtifact = promisify(fs.fstat);
+const closeArtifact = promisify(fs.close);
+const receiptFileLimit = 64;
+const receiptByteLimit = 32 * 1024 * 1024;
+
+export async function verifyReceiptOutputs(run, node, receipt) {
+ const outputs = Array.isArray(receipt.outputs) ? receipt.outputs : null;
+ const counts = {matched:0,mismatch:0,unavailable:0,invalid_digest:0,limit:0,read_error:0};
+ const results = [];
+ if (!outputs?.length) return {total:outputs?.length ?? null,counts,results};
+
+ const allowed = new Map(listNodeArtifacts(run,node).map(item => [item.file,item]));
+ const buffer = Buffer.alloc(64 * 1024);
+ let budget = receiptByteLimit;
+ counts.limit = Math.max(0,outputs.length - receiptFileLimit);
+
+ for (const output of outputs.slice(0,receiptFileLimit)) {
+  const item = allowed.get(output?.file);
+  const digest = output?.sha256;
+  let status = 'unavailable';
+  if (item) {
+   if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/i.test(digest)) status = 'invalid_digest';
+   else {
+    let fd;
+    try {
+     fd = openArtifact(item);
+     const before = await statArtifact(fd,{bigint:true});
+     if (before.size > BigInt(budget)) status = 'limit';
+     else {
+      const hash = createHash('sha256');
+      let offset = 0;
+      const size = Number(before.size);
+      while (offset < size) {
+       const {bytesRead} = await readArtifact(fd,buffer,0,Math.min(buffer.length,size-offset),offset);
+       if (!bytesRead) break;
+       budget -= bytesRead;
+       offset += bytesRead;
+       hash.update(buffer.subarray(0,bytesRead));
+      }
+      const after = await statArtifact(fd,{bigint:true});
+      const unchanged = offset === size && before.size === after.size
+        && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs;
+      status = unchanged && hash.digest('hex') === digest.toLowerCase() ? 'matched' : 'mismatch';
+     }
+    } catch {
+     status = 'read_error';
+    } finally {
+     if (fd !== undefined) await closeArtifact(fd);
+    }
+   }
+  }
+  const name = item && path.basename(item.name);
+  counts[status] += 1;
+  results.push({name:name && !/[\u0000-\u001f\u007f]/.test(name) ? name : null,status});
+ }
+ return {total:outputs.length,counts,results};
 }
 
 export function artifactAsset(item,requested) {

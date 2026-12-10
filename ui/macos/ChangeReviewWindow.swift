@@ -15,10 +15,13 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
     private var historyGeneration = UUID()
     private let historyStatus = NSTextField(wrappingLabelWithString: "")
     private lazy var refresh = NSButton(title: "刷新提交", target: self, action: #selector(refreshBranches))
+    private lazy var sourceButton = NSButton(title: "预览分支源码", target: self, action: #selector(previewBranchSource))
     private let status = NSTextField(wrappingLabelWithString: "输入本地提交编号、分支或标签。")
     private let table = NSTableView()
     private let patch: NSTextView
     private var comparison: CommitComparison?
+    private var source: BranchSource?
+    private var readingSource = false
     private var generation = UUID()
     private var selectedPatch = UUID()
     private lazy var reviewButton = NSButton(title: "查看变更", target: self, action: #selector(review))
@@ -59,8 +62,10 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         branchPicker.action = #selector(selectBranch)
         branchPicker.setAccessibilityLabel("提交列表的本地分支")
         branchPicker.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        sourceButton.isEnabled = false
+        sourceButton.toolTip = "选择本地分支后，预览该分支已提交的源码。"
         let branchControls = NSStackView(views: [
-            NSTextField(labelWithString: "提交来源"), branchPicker, refresh,
+            NSTextField(labelWithString: "本地分支"), branchPicker, refresh, sourceButton,
         ])
         branchControls.alignment = .centerY
         branchControls.spacing = 8
@@ -158,6 +163,7 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         let token = UUID()
         historyGeneration = token
         branchPicker.isEnabled = false
+        sourceButton.isEnabled = false
         refresh.isEnabled = false
         populate([])
         historyStatus.stringValue = "正在读取本地分支…"
@@ -196,6 +202,8 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
 
     @objc private func selectBranch() {
         let branch = selectedBranch()
+        if source != nil || readingSource { invalidateComparison() }
+        sourceButton.isEnabled = branch != nil
         let token = UUID()
         historyGeneration = token
         populate([])
@@ -249,6 +257,8 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         analysisTask?.cancel()
         analysisTask = nil
         comparison = nil
+        source = nil
+        readingSource = false
         report = nil
         analyzeButton.isEnabled = false
         reportButton.isEnabled = false
@@ -259,6 +269,7 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         patch.setAccessibilityLabel("文件差异")
         status.stringValue = "点击“查看变更”以读取所选版本。"
         analysisStatus.stringValue = ""
+        sourceButton.isEnabled = branchPicker.isEnabled && selectedBranch() != nil
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -292,22 +303,57 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         }
     }
 
+    @objc private func previewBranchSource() {
+        guard let branch = selectedBranch() else { return }
+        invalidateComparison()
+        let token = generation
+        readingSource = true
+        sourceButton.isEnabled = false
+        status.stringValue = "正在读取所选分支已提交的源码…"
+        DispatchQueue.global(qos: .userInitiated).async { [reader, weak self] in
+            let result = Result { try reader.branchSource(branch) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, generation == token else { return }
+                readingSource = false
+                sourceButton.isEnabled = branchPicker.isEnabled && selectedBranch() != nil
+                switch result {
+                case .success(let value):
+                    source = value
+                    status.stringValue = "\(value.branch) · \(value.commit.prefix(12)) · \(value.fileCount) 个源码文件"
+                    patch.setAccessibilityLabel("分支源码")
+                    patch.string = value.text
+                    patch.scrollRangeToVisible(NSRange(location: 0, length: 0))
+                    analyzeButton.isEnabled = true
+                case .failure(let error):
+                    status.stringValue = error.localizedDescription
+                }
+            }
+        }
+    }
+
     @objc private func analyze() {
-        guard let comparison, !comparison.files.isEmpty, analysisTask == nil else { return }
+        let source = source
+        let comparison = comparison
+        guard (source != nil || comparison?.files.isEmpty == false), analysisTask == nil else { return }
         let token = generation
         analyzeButton.isEnabled = false
-        analysisStatus.stringValue = "正在准备所选提交的文本差异…"
+        analysisStatus.stringValue = "正在准备审阅内容…"
         analysisTask = Task { @MainActor [weak self, reader, reviewer] in
             do {
-                let diff = try await Task.detached { try reader.reviewPatch(comparison) }.value
-                try Task.checkCancellation()
-                guard await self?.confirm(comparison, bytes: diff.utf8.count) == true else {
-                    if self?.generation == token { self?.finishAnalysis("已取消发送。") }
+                let result: String
+                if let source {
+                    let summary = "\(source.scope)\n\(source.fileCount) 个源码文件，\(source.text.utf8.count) 字节。"
+                    guard await self?.confirmSend(summary: summary, source: true, token: token) == true else { return }
+                    result = try await reviewer.report(for: source)
+                } else if let comparison {
+                    let diff = try await Task.detached { try reader.reviewPatch(comparison) }.value
+                    let start = comparison.base.map { String($0.prefix(12)) } ?? "空版本"
+                    let summary = "\(start) → \(comparison.target.prefix(12))，\(comparison.files.count) 个文件，\(diff.utf8.count) 字节。"
+                    guard await self?.confirmSend(summary: summary, source: false, token: token) == true else { return }
+                    result = try await reviewer.report(for: comparison, diff: diff)
+                } else {
                     return
                 }
-                try Task.checkCancellation()
-                self?.analysisStatus.stringValue = "正在等待模型返回审阅报告…"
-                let result = try await reviewer.report(for: comparison, diff: diff)
                 try Task.checkCancellation()
                 guard let self, generation == token else { return }
                 report = result
@@ -322,22 +368,27 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         }
     }
 
-    @MainActor private func confirm(_ comparison: CommitComparison, bytes: Int) async -> Bool {
+    @MainActor private func confirmSend(summary: String, source: Bool, token: UUID) async -> Bool {
+        guard generation == token, !Task.isCancelled else { return false }
         let alert = NSAlert()
-        let start = comparison.base.map { String($0.prefix(12)) } ?? "空版本"
-        alert.messageText = "将所选提交差异发送给模型？"
+        alert.messageText = source ? "将所选分支源码发送给模型？" : "将所选提交差异发送给模型？"
+        let content = source ? "预览中的文件名和源码全文" : "变更文件名、增删内容与相邻代码行"
         alert.informativeText = """
-        \(start) → \(comparison.target.prefix(12))，\(comparison.files.count) 个文件，\(bytes) 字节。
-        变更文件名、增删内容与相邻代码行将发送到 360 模型服务（\(CommitReview.host)）。
-        发送前请确认差异可以对外提供。
+        \(summary)
+        \(content)将发送到 360 模型服务（\(CommitReview.host)）。
+        发送前请确认这些内容可以对外提供。
         """
         alert.addButton(withTitle: "发送并审阅")
         alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
-        return await withCheckedContinuation { continuation in
+        let confirmed = await withCheckedContinuation { continuation in
             alert.beginSheetModal(for: window) { response in
                 continuation.resume(returning: response == .alertFirstButtonReturn)
             }
         }
+        guard generation == token, !Task.isCancelled else { return false }
+        if confirmed { analysisStatus.stringValue = "正在等待模型返回审阅报告…" }
+        else { finishAnalysis("已取消发送。") }
+        return confirmed
     }
 
     private func finishAnalysis(_ message: String) {
@@ -350,16 +401,17 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         guard let report else { return }
         selectedPatch = UUID()
         table.deselectAll(nil)
-        patch.setAccessibilityLabel("提交审阅报告")
+        patch.setAccessibilityLabel("代码审阅报告")
         patch.string = report
         patch.scrollRangeToVisible(NSRange(location: 0, length: 0))
     }
 
     @objc private func saveReport() {
-        guard let report, let comparison else { return }
+        guard let report, let commit = source?.commit ?? comparison?.target else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
-        panel.nameFieldStringValue = "提交审阅-\(comparison.target.prefix(12)).md"
+        let title = source == nil ? "提交审阅" : "分支源码审阅"
+        panel.nameFieldStringValue = "\(title)-\(commit.prefix(12)).md"
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             do {
@@ -424,6 +476,28 @@ final class ChangeReviewWindow: NSObject, NSTableViewDataSource, NSTableViewDele
         try await waitForSmoke("等待审阅结果") { analyzeButton.isEnabled }
         guard reportButton.isEnabled, saveButton.isEnabled, patch.string.contains(comparison.target),
               patch.string.contains("固定文件只修改了一行"), patch.string.contains("fixture-returned-model") else {
+            throw smokeFailure(analysisStatus.stringValue)
+        }
+    }
+
+    @MainActor func checkBranchSourceFlow(_ branch: LocalBranch, commit: String) async throws {
+        try await waitForSmoke("读取本地分支") { branchPicker.isEnabled && branches.contains { $0.name == branch.name } }
+        guard let index = branches.firstIndex(where: { $0.reference == branch.reference }) else {
+            throw smokeFailure("未列出待审阅分支")
+        }
+        branchPicker.selectItem(at: index + 1)
+        selectBranch()
+        sourceButton.performClick(nil)
+        try await waitForSmoke("预览所选分支源码") { analyzeButton.isEnabled }
+        guard source?.commit == commit, patch.string == "文件：calculator.py\ndef total():\n    return 42\n\n" else {
+            throw smokeFailure("分支源码或提交编号不符")
+        }
+        analyzeButton.performClick(nil)
+        try await waitForSmoke("确认发送分支源码") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+        try await waitForSmoke("等待分支审阅报告") { analyzeButton.isEnabled }
+        guard saveButton.isEnabled, patch.string.contains("分支：\(branch.name)"),
+              patch.string.contains("提交编号：\(commit)"), patch.string.contains("固定分支源码审阅完成") else {
             throw smokeFailure(analysisStatus.stringValue)
         }
     }

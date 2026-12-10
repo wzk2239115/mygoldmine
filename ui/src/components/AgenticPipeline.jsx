@@ -19,6 +19,20 @@ const STATUS_LABELS = {
   not_started: '未执行',
   skipped: '已跳过'
 };
+const RECEIPT_CHECK_LABELS = {
+  matched: '摘要一致',
+  mismatch: '不匹配',
+  unavailable: '产物无法读取',
+  invalid_digest: '缺少有效摘要',
+  limit: '超出核验上限',
+  read_error: '读取失败',
+};
+const RECEIPT_SIGNATURE_LABELS = {
+  valid: '回执签名有效',
+  invalid: '回执签名无效',
+  unsigned: '回执未签名',
+  no_key: '未配置有效的可信公钥',
+};
 
 function StatusIcon({ status }) {
   if (status === 'running') return <Loader2 size={14} className="is-spinning" aria-hidden="true" />;
@@ -26,6 +40,92 @@ function StatusIcon({ status }) {
   if (status === 'degraded' || status === 'blocked' || status === 'failed') return <AlertTriangle size={14} aria-hidden="true" />;
   if (status === 'stopped' || status === 'not_started' || status === 'skipped') return <MinusCircle size={14} aria-hidden="true" />;
   return <CircleDashed size={14} aria-hidden="true" />;
+}
+
+function NodeDeliveryRecords({ data }) {
+  const countText = (count) => count == null ? '未记录' : `${count} 个文件`;
+  const [busyNode, setBusyNode] = useState('');
+  const [checks, setChecks] = useState({});
+
+  async function checkReceipt(nodeId, version) {
+    setBusyNode(nodeId);
+    setChecks(previous => ({...previous, [nodeId]: null}));
+    try {
+      const result = await api.checkNodeReceipt(data.project, data.runId, nodeId, data.workflow.id, version);
+      setChecks(previous => ({...previous, [nodeId]: result}));
+    } catch (error) {
+      setChecks(previous => ({...previous, [nodeId]: {error: error.message, version}}));
+    } finally {
+      setBusyNode('');
+    }
+  }
+
+  return (
+    <details className="node-delivery-records">
+      <summary>节点交付记录</summary>
+      <p>{data.projectName || data.project} · 运行编号 <code>{data.runId}</code></p>
+      <p>{data.recordedCommit ? <>运行记录中的提交 <code>{data.recordedCommit}</code></> : '未记录提交'}</p>
+      <p>节点提交只读取该节点的回执。摘要核验只读取当前可预览的产物文件。</p>
+      <div className="node-delivery-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">节点</th>
+              <th scope="col">当前状态</th>
+              <th scope="col">节点回执</th>
+              <th scope="col">回执提交</th>
+              <th scope="col">回执输入</th>
+              <th scope="col">回执输出</th>
+              <th scope="col">回执与产物核验</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.nodes.map((node, index) => {
+              const receipt = node.receipt;
+              const result = checks[node.id];
+              const check = result?.version === receipt?.version ? result : null;
+              return (
+                <tr key={node.id} data-delivery-node={node.id}>
+                  <th scope="row">{ROMAN[index]} {node.title}</th>
+                  <td>{node.statusLabel || (Object.hasOwn(STATUS_LABELS, node.status) ? STATUS_LABELS[node.status] : '未记录')}</td>
+                  <td>{receipt ? (Object.hasOwn(STATUS_LABELS, receipt.status) ? STATUS_LABELS[receipt.status] : '未记录状态') : '无回执'}</td>
+                  <td>{receipt?.sourceCommit ? <code className="node-delivery-commit">{receipt.sourceCommit}</code> : '未记录'}</td>
+                  <td>{receipt ? countText(receipt.inputCount) : '无回执'}</td>
+                  <td>
+                    {receipt ? countText(receipt.outputCount) : '无回执'}
+                    {receipt?.status === 'skipped' && receipt.outputCount > 0 ? '（引用文件）' : null}
+                    {receipt?.outputNames.length ? <div className="node-delivery-file-names">{receipt.outputNames.join('、')}</div> : null}
+                  </td>
+                  <td>
+                    {receipt?.version && data.workflow?.id ?
+                      <button type="button" className="traj-button" disabled={Boolean(busyNode)} onClick={() => checkReceipt(node.id, receipt.version)}>
+                        {busyNode === node.id ? '正在核验' : '核验回执与产物'}
+                      </button> : '无回执'}
+                    {check ? <div aria-live="polite" className="node-receipt-result">
+                      {check.error || (check.total
+                        ? Object.entries(RECEIPT_CHECK_LABELS).filter(([key]) => check.counts[key])
+                          .map(([key, label]) => `${label} ${check.counts[key]} 项`).join(' · ')
+                        : '当前回执没有可核验的产物清单。')}
+                      {check.signature ? <div>{RECEIPT_SIGNATURE_LABELS[check.signature]}</div> : null}
+                      {check.checkedAt ? <div>核验时间 <time dateTime={check.checkedAt}>{new Date(check.checkedAt).toLocaleString()}</time></div> : null}
+                      {check.results?.length ? <details>
+                        <summary>按文件查看</summary>
+                        <ul>
+                          {check.results.map((item, index) => <li key={index}>
+                            {item.name || `清单第 ${index + 1} 项`} · {RECEIPT_CHECK_LABELS[item.status]}
+                          </li>)}
+                        </ul>
+                      </details> : null}
+                    </div> : null}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
 }
 
 export default function AgenticPipeline({ project, runId: defaultRunId, reportRunId, projectName, live: projectLive = false, compact = false }) {
@@ -84,7 +184,7 @@ export default function AgenticPipeline({ project, runId: defaultRunId, reportRu
       <header className="agentic-pipeline-head">
         <div>
           <span className="agentic-pipeline-title"><Workflow size={16} aria-hidden="true" />正式执行链</span>
-          <p>{projectName || project || '尚未选择项目'} · {data?.workflow ? `原生工作流 · 已交付 ${data.workflow.receipts} 个节点${data.workflow.status==='failed'?' · 调度失败':''}` : data?.notice || (data?.activeNode ? `当前：${data.nodes.find(node => node.id === data.activeNode)?.title || '处理中'}` : '点击节点查看执行记录')}</p>
+          <p>{projectName || project || '尚未选择项目'} · {data?.workflow ? `原生工作流 · 已完成 ${data.workflow.receiptCounts?.completed ?? 0} 个节点 · 已跳过 ${data.workflow.receiptCounts?.skipped ?? 0} 个节点${data.workflow.status==='failed'?' · 调度失败':''}` : data?.notice || (data?.activeNode ? `当前：${data.nodes.find(node => node.id === data.activeNode)?.title || '处理中'}` : '点击节点查看执行记录')}</p>
         </div>
         <div className="agentic-pipeline-summary">
           {data?.workflow?.traces?.length ? <button type="button" className="cycle-control" title="查看整条流程的调度会话，不计入节点轨迹" onClick={()=>setSelectedNode({id:'workflow',title:'工作流调度',agent:'pipeline-coordinator',workflowOnly:true,status:data.workflow.status,traces:data.workflow.traces,retrySupported:false})}>工作流调度</button> : null}
@@ -109,6 +209,7 @@ export default function AgenticPipeline({ project, runId: defaultRunId, reportRu
       {data?.workflow?.admission?.status==='queued' ? <p role="status">项目排队中 · 第 {data.workflow.admission.position} 位 · 同时最多运行 {data.workflow.admission.limit} 个项目</p> : null}
       {data?.workflow?.status==='failed' && data.workflow.error ? <div className="inline-error" role="alert">工作流已停止：{data.workflow.error}</div>:null}
       {error ? <div className="inline-error"  role="alert">{error}</div> : null}
+      {data ? <NodeDeliveryRecords key={`${data.project}/${data.runId}/${data.workflow?.id ?? ''}`} data={data} /> : null}
       {data ? (
         <div className="agentic-cycle-scroll">
         <div className={cx('agentic-cycle-frame', data.nodes.some(node => node.status === 'running') && 'has-running-stage', cycleLive && 'has-active-cycle')}>

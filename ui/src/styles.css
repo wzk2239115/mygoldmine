@@ -7144,6 +7144,68 @@ body {
   font-size: 13px;
 }
 
+.node-delivery-records {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.node-delivery-records > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.node-delivery-records > p {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.node-delivery-scroll {
+  overflow-x: auto;
+}
+
+.node-delivery-records table {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+}
+
+.node-delivery-records th,
+.node-delivery-records td {
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.node-delivery-records th {
+  white-space: nowrap;
+}
+
+.node-delivery-file-names {
+  overflow-wrap: anywhere;
+}
+
+.node-delivery-commit {
+  display: inline-block;
+  max-width: 20ch;
+  overflow-wrap: anywhere;
+}
+
+.node-receipt-result {
+  margin-top: 4px;
+}
+
+.pipeline-landing .node-delivery-records {
+  --line: #ffffff24;
+  color: #edf0f3;
+  background: #24272b;
+}
+
 .agentic-pipeline-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

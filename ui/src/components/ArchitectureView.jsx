@@ -814,7 +814,10 @@ export default function ArchitectureView({ board }) {
     <div className="arch-view">
       <p className="architecture-operation-note">{RSI_OPERATION_NOTE}</p>
       <p className="architecture-operation-note">macOS 原生应用可比较本地提交。用户确认后，应用将选定范围的文本差异发送给模型，并在原生窗口显示可保存的审阅报告。</p>
-      <p className="architecture-operation-note">原生阶段概览显示项目关联的运行快照。没有导入运行记录时，各阶段显示“无记录”。</p>
+      <p className="architecture-operation-note">原生应用可将选定的本地分支固定到一个提交，预览该提交中的源码。用户确认发送后生成只读审阅报告，记录分支名和完整提交编号。</p>
+      <p className="architecture-operation-note">macOS 原生应用的“项目审计流程”按顺序展示实际审计的八个节点。导入服务器的运行记录后可查看各节点状态；没有导入运行记录时，各节点显示“无记录”。</p>
+      <p className="architecture-operation-note">正式执行链的完成与跳过按本次工作流的节点回执分别统计。工作流失败后，仍未执行的后续节点显示“未执行”。</p>
+      <p className="architecture-operation-note">展开“节点交付记录”可核对八个节点的状态、回执和文件清单。回执提交只显示该回执明确记录的编号。点击“核验回执与产物”可核验签名和可预览产物的摘要。回执更新后，需重新核验。</p>
       <section className="arch-overview" aria-labelledby="arch-overview-title">
         <header className="arch-overview-hero">
           <img src="/architecture/overview.webp" alt="" aria-hidden="true" />

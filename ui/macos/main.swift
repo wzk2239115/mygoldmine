@@ -53,6 +53,8 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private let preferences = UserDefaults.standard
     private let themeKey = "boardTheme"
     private let launchPageKey = "boardLaunchPage"
+    private let overviewItem = BoardItem(title: "项目审计流程", subtitle: "从环境构建到经验学习", icon: "square.grid.2x2",
+                                         content: .overview)
     private let heading = NSTextField(labelWithString: "")
     private let caption = NSTextField(labelWithString: "")
     private let detail = NSView()
@@ -60,7 +62,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var contentPane: NSView?
     private var findingList: FindingList?
     private var items: [BoardItem] = []
-    private var sampleItems: [BoardItem] = []
+    private var exampleItems: [BoardItem] = []
     private var projects: [LocalProject] = []
     private var workspace: Workspace?
     private var reportFiles: [BoardItem] = []
@@ -76,7 +78,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
-            try loadSample()
+            exampleItems = (try? loadExamples()) ?? []
             let directory: URL
             if smoke, let flag = CommandLine.arguments.firstIndex(of: "--self-test"),
                CommandLine.arguments.indices.contains(flag + 1) {
@@ -101,11 +103,11 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 NSApp.activate(ignoringOtherApps: true)
             }
         } catch {
-            fail("无法读取示例或本机项目记录。")
+            fail("无法读取本机项目记录。")
         }
     }
 
-    private func loadSample() throws {
+    private func loadExamples() throws -> [BoardItem] {
         guard let url = Bundle.main.url(forResource: "snapshot", withExtension: "json") else {
             throw CocoaError(.fileNoSuchFile)
         }
@@ -114,9 +116,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let record = parsed?["record"] else { throw CocoaError(.fileReadCorruptFile) }
         let recordData = try JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys])
-        sampleItems = [
-            BoardItem(title: "阶段概览", subtitle: "项目运行记录", icon: "square.grid.2x2",
-                      content: .overview),
+        return [
             BoardItem(title: "示例候选问题", subtitle: "随应用附带的示例", icon: "tablecells",
                       content: .findings(snapshot.record.findings)),
             BoardItem(title: "示例审计报告", subtitle: "随应用附带的示例", icon: "doc.text",
@@ -209,7 +209,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         applyTheme(BoardTheme(rawValue: preferences.integer(forKey: themeKey)) ?? .system)
         table.reloadData()
         let launchPage = preferences.integer(forKey: launchPageKey)
-        selectRow(!smoke && (0...1).contains(launchPage) ? launchPage : 0)
+        selectRow(!smoke && launchPage == 1 && !exampleItems.isEmpty ? 1 : 0)
     }
 
     private func stack(_ views: [NSView], spacing: CGFloat) -> NSStackView {
@@ -289,8 +289,8 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         overviewProjectID = project?.id
         let record = project?.stageRecord
         let summary = NSTextField(wrappingLabelWithString: record.map {
-            "已导入运行快照 · \($0.project) / \($0.runId) · 完成 \($0.orderedStatuses.filter { $0 == "已完成" }.count) / 8"
-        } ?? (project == nil ? "请先添加本地项目。" : "此项目尚无运行记录。"))
+            "已导入运行记录 · \($0.project) / \($0.runId) · 完成 \($0.orderedStatuses.filter { $0 == "已完成" }.count) / \(StageRecord.stages.count)"
+        } ?? (project == nil ? "添加本地项目后，可导入该项目的审计运行记录。" : "此项目尚无运行记录。可导入服务器看板保存的记录。"))
         overviewSummary = summary
         summary.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         summary.textColor = .secondaryLabelColor
@@ -334,12 +334,14 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let actions = NSStackView(views: [picker, importButton])
         actions.spacing = 8
         actions.isHidden = project == nil
-        let note = NSTextField(wrappingLabelWithString: "导入项目只清点文件。此处可查看手动导入的运行快照，状态不会实时更新。")
+        let workflow = NSTextField(wrappingLabelWithString: "每轮项目审计按以下 8 个节点推进。前置条件不足时，相应节点记为“已跳过”。")
+        let note = NSTextField(wrappingLabelWithString: "审计由服务器执行。这里显示导入时的节点状态。")
         note.textColor = .secondaryLabelColor
-        let body = stack([actions, summary] + rows + [note, NSView()], spacing: 14)
+        let body = stack([actions, summary, workflow] + rows + [note, NSView()], spacing: 14)
         pin(body, in: detail)
         for row in rows { row.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
         note.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+        workflow.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
         summary.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
         picker.widthAnchor.constraint(lessThanOrEqualToConstant: 250).isActive = true
     }
@@ -426,9 +428,10 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
         theme.selectItem(at: (BoardTheme(rawValue: preferences.integer(forKey: themeKey)) ?? .system).rawValue)
         theme.setAccessibilityLabel("外观")
         let landing = NSPopUpButton()
-        landing.addItems(withTitles: ["阶段概览", "示例候选问题"])
+        landing.addItem(withTitle: overviewItem.title)
+        if let firstExample = exampleItems.first { landing.addItem(withTitle: firstExample.title) }
         let landingValue = preferences.integer(forKey: launchPageKey)
-        landing.selectItem(at: (0...1).contains(landingValue) ? landingValue : 0)
+        landing.selectItem(at: (0..<landing.numberOfItems).contains(landingValue) ? landingValue : 0)
         landing.setAccessibilityLabel("启动页")
         let location = NSTextField(wrappingLabelWithString:
             "项目数据位置：\n" + (workspace?.file.deletingLastPathComponent().path ?? "尚未建立"))
@@ -498,7 +501,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func rebuildItems() {
-        items = sampleItems
+        items = [overviewItem] + exampleItems
         for project in projects {
             items.append(BoardItem(title: project.title, subtitle: project.path, icon: "folder",
                                    content: .project(project.id)))
@@ -676,8 +679,9 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @MainActor private func runSmoke() async {
         do {
-            guard window?.isVisible == true, overviewRows.count == 8,
-                  overviewSummary?.stringValue == "请先添加本地项目。",
+            guard window?.isVisible == true, heading.stringValue == "项目审计流程",
+                  overviewRows.count == 8,
+                  overviewSummary?.stringValue == "添加本地项目后，可导入该项目的审计运行记录。",
                   let pane = contentPane, pane.bounds.width >= 445 else {
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "窗口与阶段概览"])
             }
@@ -703,7 +707,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "示例报告"])
             }
             try addReport(URL(fileURLWithPath: CommandLine.arguments[index + 1]))
-            guard table.numberOfRows == sampleItems.count + 1, preview?.isEditable == false,
+            guard table.numberOfRows == exampleItems.count + 2, preview?.isEditable == false,
                   preview?.string == "# 本地报告\n\n固定验证文字。\n" else {
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "本地报告"])
             }
@@ -718,7 +722,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "项目视图"])
             }
             showProjectStages()
-            guard overviewSummary?.stringValue == "此项目尚无运行记录。" else {
+            guard overviewSummary?.stringValue.hasPrefix("此项目尚无运行记录。") == true else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             let pipeline = report.deletingLastPathComponent().appendingPathComponent("pipeline.json")
@@ -734,7 +738,7 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
             guard saved?.first?.note == "固定项目备注", saved?.first?.reportPaths == [report.standardizedFileURL.path] else {
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "项目记录重读"])
             }
-            selectRow(sampleItems.count + 1)
+            selectRow(exampleItems.count + 2)
             guard preview?.string.contains("固定验证文字") == true else {
                 throw NSError(domain: "GoldMineSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "关联报告"])
             }
@@ -781,7 +785,14 @@ final class BoardApplication: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 throw NSError(domain: "GoldMineSmoke", code: 1,
                               userInfo: [NSLocalizedDescriptionKey: "确认发送应只产生一次请求"])
             }
+            guard let sourceBranch = branches.first(where: { $0.name == "source-review" }),
+                  let sourceCommit = try git.recentCommits(branch: sourceBranch).first?.id else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            try await changeWindow.checkBranchSourceFlow(sourceBranch, commit: sourceCommit)
+            guard ReviewFixtureProtocol.requestCount == 2 else { throw CocoaError(.fileReadCorruptFile) }
             changeWindow.window.close()
+            print("单分支源码预览、发送确认和报告范围检查通过。")
             print("提交选择、发送确认和原生审阅报告检查通过（固定模型响应）。")
             print("提交、版本比较及文件差异检查通过。")
             print("原生窗口、示例报告和本地报告检查通过。")
@@ -840,20 +851,24 @@ private final class ReviewFixtureProtocol: URLProtocol {
         }
         let payload = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let messages = payload?["messages"] as? [[String: String]]
-        let diff = messages?.last?["content"] ?? ""
+        let input = messages?.last?["content"] ?? ""
+        let sourceReview = input.hasPrefix("分支：source-review\n提交编号：")
+        let expectedSource = "\n\n文件：calculator.py\ndef total():\n    return 42\n\n"
+        let validInput = sourceReview
+            ? input.hasSuffix(expectedSource) && input.components(separatedBy: "\n\n").count == 3
+            : input.contains("diff --git a/main.txt b/main.txt") &&
+                input.contains("-初始项目文件") && input.contains("+固定项目文件") &&
+                !input.contains("隐藏文件") && !input.contains("external-report.md")
         guard let url = request.url, url.absoluteString == "https://api.360.cn/v1/chat/completions",
               request.httpMethod == "POST", request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-only",
-              payload?["model"] as? String == CommitReview.model, payload?["tools"] == nil,
-              diff.contains("diff --git a/main.txt b/main.txt"),
-              diff.contains("-初始项目文件"), diff.contains("+固定项目文件"),
-              !diff.contains("隐藏文件"), !diff.contains("external-report.md") else {
+              payload?["model"] as? String == CommitReview.model, payload?["tools"] == nil, validInput else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                                        headerFields: ["Content-Type": "application/json"])!
         let json = """
-        {"model":"fixture-returned-model","choices":[{"finish_reason":"stop","message":{"content":"固定文件只修改了一行。"}}]}
+        {"model":"fixture-returned-model","choices":[{"finish_reason":"stop","message":{"content":"\(sourceReview ? "固定分支源码审阅完成。" : "固定文件只修改了一行。")"}}]}
         """
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))

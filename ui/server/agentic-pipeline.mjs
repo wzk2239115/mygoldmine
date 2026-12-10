@@ -10,6 +10,7 @@ import {verifyTasks} from './verify-tasks.mjs';
 import { stageLearningForStages } from './stage-learning.mjs';
 import { nodeAttempts, retryEligibility, supportsNodeRetry } from './node-retries.mjs';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { listAgenticTraces, listWorkflowTraces } from './agentic-traces.mjs';
 
@@ -19,6 +20,42 @@ function readJson(file) {
   } catch {
     return null;
   }
+}
+
+function summarizeNodeReceipt(receipt) {
+  const outputNames = [];
+  for (const item of Array.isArray(receipt.outputs) ? receipt.outputs : []) {
+    if (outputNames.length === 3) break;
+    if (typeof item?.file !== 'string') continue;
+    const name = item.file.split(/[\\/]/).pop();
+    if (name && name !== '.' && name !== '..' && !/[\u0000-\u001f\u007f]/.test(name) && !outputNames.includes(name)) {
+      outputNames.push(name);
+    }
+  }
+  return {
+    status: typeof receipt.status === 'string' ? receipt.status : null,
+    version: nodeReceiptVersion(receipt),
+    sourceCommit: recordedSourceCommit(receipt.source_commit),
+    inputCount: Array.isArray(receipt.inputs) ? receipt.inputs.length : null,
+    outputCount: Array.isArray(receipt.outputs) ? receipt.outputs.length : null,
+    outputNames,
+  };
+}
+
+export function nodeReceiptVersion(receipt) {
+  return createHash('sha256').update(JSON.stringify(receipt)).digest('hex');
+}
+
+function recordedSourceCommit(commit) {
+  return typeof commit === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(commit) ? commit : null;
+}
+
+export function latestPipelineWorkflow(run) {
+  const root = path.join(run.runDir + '.meta', 'workflows');
+  return fs.existsSync(root)
+    ? fs.readdirSync(root).map(id => readJson(path.join(root, id, 'state.json')))
+      .filter(Boolean).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0] || null
+    : null;
 }
 
 function exists(file) {
@@ -471,29 +508,52 @@ export function buildAgenticPipeline(run) {
     }
   }
   attachCandidateFlow(run,nodes);
-  const workflowRoot=path.join(run.runDir+'.meta','workflows');
-  const workflow=fs.existsSync(workflowRoot)?fs.readdirSync(workflowRoot).map(id=>readJson(path.join(workflowRoot,id,'state.json'))).filter(Boolean).sort((a,b)=>String(b.startedAt).localeCompare(String(a.startedAt)))[0]:null;
+  const workflow = latestPipelineWorkflow(run);
+  const workflowReceipts=workflow?.receipts || [];
+  const receiptCounts={completed:0,skipped:0};
   if(workflow)for(const node of nodes) {
-    const receipt=workflow.receipts?.find(item=>item.node===node.id);
-    if(receipt){node.status=receipt.status;if(receipt.reason)node.detail=receipt.reason;}
-    if(!receipt && workflow.steps?.includes(node.id) && workflow.current!==node.id){node.status='pending';node.detail='等待本次工作流的前置节点';}
-    if(workflow.current===node.id)node.status=workflow.status==='running'?'running':'failed';
-    if(workflow.admission?.status==='queued' && !receipt && workflow.steps?.includes(node.id)){
-      const firstPending=workflow.current || workflow.steps.find(id=>!workflow.receipts?.some(item=>item.node===id));
+    if(workflow.status==='running')node.retryReason='项目工作流正在运行';
+    const receipt=workflowReceipts.find(item=>item.node===node.id);
+    if(receipt){
+      node.receipt=summarizeNodeReceipt(receipt);
+      if(receipt.status==='completed')receiptCounts.completed+=1;
+      if(receipt.status==='skipped')receiptCounts.skipped+=1;
+      if(node.status!==receipt.status)node.statusLabel=undefined;
+      node.status=receipt.status;
+      if(receipt.reason)node.detail=receipt.reason;
+      continue;
+    }
+    const inSteps=workflow.steps?.includes(node.id);
+    if(!inSteps && workflow.current!==node.id) continue;
+    const queued=workflow.admission?.status==='queued';
+    const isCurrent=workflow.current===node.id;
+    if(queued){
+      const firstPending=workflow.current || workflow.steps?.find(id=>!workflowReceipts.some(item=>item.node===id));
       node.status='pending';
       node.statusLabel=node.id===firstPending?'排队中':'等待';
       node.detail=node.id===firstPending?'项目排队中，等待运行名额':'等待本次工作流的前置节点';
+    } else if(isCurrent){
+      node.status=workflow.status==='running'?'running':'failed';
+      node.statusLabel=undefined;
+    } else if(workflow.status==='failed' && inSteps){
+      node.status='not_started';
+      node.statusLabel=undefined;
+      node.detail='工作流已停止，此节点未执行';
+    } else if(inSteps){
+      node.status='pending';
+      node.statusLabel=undefined;
+      node.detail='等待本次工作流的前置节点';
     }
-    if(workflow.status==='running')node.retryReason='项目工作流正在运行';
   }
   return {
     rsiRewards:rsiRewards(path.resolve(run.runDir,"../../.."),run.project,run.runId),
     cycle:cycleStatus(path.resolve(run.runDir,'../../..'),run.project),
-    workflow:workflow?{id:workflow.id,admission:workflow.admission,status:workflow.status,current:workflow.current,receipts:workflow.receipts?.length || 0,error:workflow.error,traces:listWorkflowTraces(run).map(({id,label,kind,size,updatedAt})=>({id,label,kind,size,updatedAt}))}:null,
+    workflow:workflow?{id:workflow.id,admission:workflow.admission,status:workflow.status,current:workflow.current,receipts:workflow.receipts?.length || 0,receiptCounts,error:workflow.error,traces:listWorkflowTraces(run).map(({id,label,kind,size,updatedAt})=>({id,label,kind,size,updatedAt}))}:null,
     notice,
     project: run.project,
     projectName: run.projectName,
     runId: run.runId,
+    recordedCommit: recordedSourceCommit(status.commit),
     state: run.state,
     activeNode: workflow?.status==='running'?workflow.current:run.isLive && activeIndex >= 0 ? active : null,
     nodes,

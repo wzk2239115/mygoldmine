@@ -53,6 +53,23 @@ struct CommitComparison {
     let files: [ChangedFile]
 }
 
+struct BranchSource {
+    static let byteLimit = 96 * 1024
+    static let fileLimit = 128
+    static let extensions: Set<String> = [
+        "c", "cc", "cpp", "cs", "cxx", "go", "h", "hh", "hpp", "java", "js", "jsx", "kt", "kts",
+        "lua", "m", "mm", "php", "pl", "py", "rb", "rs", "scala", "sh", "sql", "swift", "ts",
+        "tsx", "vue", "svelte", "bash", "zsh", "cshtml", "dart", "ex", "exs", "erl", "hrl",
+    ]
+
+    let branch: String
+    let commit: String
+    let fileCount: Int
+    let text: String
+
+    var scope: String { "分支：\(branch)\n提交编号：\(commit)" }
+}
+
 struct GitChanges {
     let root: URL
     private let executable: URL?
@@ -183,6 +200,46 @@ struct GitChanges {
                                         subject: String(decoding: subject, as: UTF8.self)))
         }
         return commits
+    }
+
+    func branchSource(_ branch: LocalBranch) throws -> BranchSource {
+        try checkRoot()
+        guard branch.reference == "refs/heads/" + branch.name else {
+            throw ChangeReviewError.invalidRevision(branch.name)
+        }
+        let commit = try resolve(branch.reference)
+        let tree = try run(["ls-tree", "-rlz", "--full-tree", commit])
+        var files: [(path: String, object: String)] = []
+        var bytes = 0
+        for entry in tree.split(separator: 0) {
+            let fields = entry.split(separator: 9, maxSplits: 1)
+            guard fields.count == 2 else { throw ChangeReviewError.malformed }
+            let meta = fields[0].split(separator: 32).map { String(decoding: $0, as: UTF8.self) }
+            guard meta.count == 4 else { throw ChangeReviewError.malformed }
+            guard meta[0] == "100644" || meta[0] == "100755" else { continue }
+            let path = String(decoding: fields[1], as: UTF8.self)
+            guard let ext = path.split(separator: "/").last?.split(separator: ".", omittingEmptySubsequences: false),
+                  ext.count > 1, let suffix = ext.last, BranchSource.extensions.contains(suffix.lowercased())
+            else { continue }
+            guard Data(path.utf8) == Data(fields[1]), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                  let size = Int(meta[3]), size >= 0 else { throw CommitReviewError.branchText }
+            guard size <= BranchSource.byteLimit else { throw CommitReviewError.branchSize }
+            bytes += size + "文件：\(path)\n\n".utf8.count
+            guard bytes <= BranchSource.byteLimit, files.count < BranchSource.fileLimit else {
+                throw CommitReviewError.branchSize
+            }
+            files.append((path, meta[2]))
+        }
+        guard !files.isEmpty else { throw CommitReviewError.branchEmpty }
+        var text = ""
+        for file in files {
+            let data = try run(["cat-file", "blob", file.object])
+            guard !data.contains(0), let content = String(data: data, encoding: .utf8) else {
+                throw CommitReviewError.branchText
+            }
+            text += "文件：\(file.path)\n\(content)\n"
+        }
+        return BranchSource(branch: branch.name, commit: commit, fileCount: files.count, text: text)
     }
 
     func compare(target: String, base: String? = nil) throws -> CommitComparison {

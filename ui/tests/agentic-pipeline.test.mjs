@@ -342,6 +342,64 @@ test('01构建期间只提供独立调度入口，02—08没有执行轨迹',t=>
  for(const node of data.nodes.slice(1)){assert.equal(node.status,'pending');assert.equal(node.traces.length,0,node.id);}
 });
 
+test('工作流回执优先于当前节点指针，完成和跳过分别计数', (t) => {
+  const { runDir, run } = fixture(t);
+  writeJson(`${runDir}.meta/workflows/one/state.json`, {
+    id: 'one', status: 'running', current: 'visual',
+    steps: ['orchestrator', 'visual', 'verify'],
+    receipts: [
+      { node: 'orchestrator', status: 'completed' },
+      { node: 'visual', status: 'skipped', reason: '前置条件不足' },
+    ],
+  });
+
+  const result = buildAgenticPipeline(run);
+  const nodes = Object.fromEntries(result.nodes.map((node) => [node.id, node]));
+  assert.equal(result.workflow.receipts, 2);
+  assert.deepEqual(result.workflow.receiptCounts, { completed: 1, skipped: 1 });
+  assert.equal(nodes.orchestrator.status, 'completed');
+  assert.equal(nodes.visual.status, 'skipped');
+  assert.equal(nodes.visual.detail, '前置条件不足');
+  assert.equal(nodes.visual.retryReason, '项目工作流正在运行');
+  assert.equal(nodes.verify.status, 'pending');
+});
+
+test('节点交付记录区分缺失和空清单，只显示安全的输出文件名', (t) => {
+  const { runDir, run } = fixture(t);
+  const commit = 'a'.repeat(40);
+  writeJson(`${runDir}.meta/status.json`, { commit });
+  writeJson(`${runDir}.meta/workflows/one/state.json`, {
+    id: 'one', status: 'failed', current: 'verify',
+    steps: ['environment', 'orchestrator', 'visual', 'verify'],
+    receipts: [
+      { node: 'environment', status: 'completed', source_commit: 'b'.repeat(40), inputs: [], outputs: [
+        { file: '/local/private/environment.json', sha256: 'hidden' },
+        { file: 'C:\\private\\report.txt' },
+        { file: '/local/private/bad\nname.md' },
+        { file: '/local/private/manifest.json' },
+        { file: '/local/private/fourth.json' },
+      ] },
+      { node: 'orchestrator', status: 'completed', source_commit: 'main', outputs: [] },
+      { node: 'visual', status: 'skipped' },
+    ],
+  });
+  const result = buildAgenticPipeline(run);
+  assert.equal(result.recordedCommit, commit);
+  assert.deepEqual(result.nodes.map(node => {
+    if (!node.receipt) return undefined;
+    const {version, ...receipt} = node.receipt;
+    assert.match(version, /^[0-9a-f]{64}$/);
+    return receipt;
+  }), [
+    { status: 'completed', sourceCommit: 'b'.repeat(40), inputCount: 0, outputCount: 5, outputNames: ['environment.json', 'report.txt', 'manifest.json'] },
+    { status: 'completed', sourceCommit: null, inputCount: null, outputCount: 0, outputNames: [] },
+    { status: 'skipped', sourceCommit: null, inputCount: null, outputCount: null, outputNames: [] },
+    undefined, undefined, undefined, undefined, undefined,
+  ]);
+  writeJson(`${runDir}.meta/status.json`, { commit: 'main' });
+  assert.equal(buildAgenticPipeline(run).recordedCommit, null);
+});
+
 
 test('仅重跑第八阶段排队时保留前七阶段状态',t=>{
  const {runDir,run}=fixture(t);

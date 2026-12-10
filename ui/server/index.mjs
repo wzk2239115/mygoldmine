@@ -6,7 +6,7 @@ import {recoverProjectQueue} from './project-admission.mjs';
 import {reportBundle,markdownBundle} from './report-export.mjs';
 import {verifiedReports} from './verified-reports.mjs';
 import {visualRoot,visualAsset} from './visual-assets.mjs';
-import {listNodeArtifacts,nodeArtifact,artifactText,openArtifact,artifactAsset} from './node-artifacts.mjs';
+import {listNodeArtifacts,nodeArtifact,artifactText,openArtifact,artifactAsset,verifyReceiptOutputs} from './node-artifacts.mjs';
 import {startCycle,stopCycle,cycleStatus} from './learning-cycles.mjs';
 import {labTaskReport} from './lab-tasks.mjs';
 import {verifyTaskReport} from './verify-tasks.mjs';
@@ -22,7 +22,8 @@ import http from 'node:http';
 import { reportQuality } from './report-quality.mjs';
 import { summarizeRecovery } from './recovery-status.mjs';
 import { parseAgentTopology } from './agent-topology.mjs';
-import { buildAgenticPipeline } from './agentic-pipeline.mjs';
+import { buildAgenticPipeline, latestPipelineWorkflow, nodeReceiptVersion } from './agentic-pipeline.mjs';
+import { readReceiptPublicKey, verifyReceiptSignature } from './receipt-signature.mjs';
 import { resolveAgenticTrace, traceSessionPath } from './agentic-traces.mjs';
 import { browseServerDirectory, normalizeProjectId, createGithubCommitLister, createGithubBranchLister, createProjectImporter } from './project-import.mjs';
 import { isLedgerV2, isVerified, latestOccurrences, stateForFinding } from './finding-ledger.mjs';
@@ -39,6 +40,7 @@ const REPO_ROOT = path.resolve(UI_ROOT, '..');
 const RUNS_ROOT = path.join(REPO_ROOT, 'runs');
 const DATA_ROOT = path.join(UI_ROOT, 'data');
 const CONFIG_ROOT = path.join(REPO_ROOT, 'config');
+const receiptPublicKey = readReceiptPublicKey(process.env.GOLDMINE_RECEIPT_PUBLIC_KEY_FILE);
 
 function pidAlive(pid) {
   try {
@@ -1287,6 +1289,7 @@ function serveStatic(req, res, pathname) {
   sendError(res, 404, 'Not found');
 }
 
+let activeReceiptChecks = 0;
 const server = http.createServer(async (req, res) => {
   applyCors(req, res);
   if (req.method === 'OPTIONS') {
@@ -1486,6 +1489,38 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+
+    const receiptCheck = pathname.match(/^\/api\/runs\/([^/]+)\/([^/]+)\/nodes\/([^/]+)\/receipt-check$/);
+    if (req.method === 'GET' && receiptCheck) {
+      const run = findRun(receiptCheck[1], receiptCheck[2], false);
+      if (!run) return sendError(res, 404, '运行不存在');
+      const workflow = latestPipelineWorkflow(run);
+      if (!workflow || workflow.id !== url.searchParams.get('workflow')) {
+        return sendError(res, 409, '工作流记录已改变，请刷新后重新核验。');
+      }
+      const node = receiptCheck[3];
+      const receipt = workflow.receipts?.find(item => item.node === node);
+      if (!receipt) return sendError(res, 404, '此节点没有回执。');
+      const version = url.searchParams.get('version');
+      if (version !== nodeReceiptVersion(receipt)) return sendError(res, 409, '节点回执已改变，请刷新后重新核验。');
+      if (activeReceiptChecks >= 2) return sendError(res, 429, '正在核验其他回执，请稍后重试。');
+      res.setHeader('Cache-Control', 'no-store');
+      activeReceiptChecks += 1;
+      try {
+        const result = await verifyReceiptOutputs(run, node, receipt);
+        const current = latestPipelineWorkflow(run);
+        const currentReceipt = current?.receipts?.find(item => item.node === node);
+        if (current?.id !== workflow.id || !currentReceipt || nodeReceiptVersion(currentReceipt) !== version) {
+          return sendError(res, 409, '核验期间节点回执已改变，请刷新后重新核验。');
+        }
+        const signature = verifyReceiptSignature(receiptPublicKey, {
+          project: run.project, runId: run.runId, workflowId: workflow.id, receipt,
+        });
+        return sendJson(res, 200, { ...result, signature, version, checkedAt: new Date().toISOString() });
+      } finally {
+        activeReceiptChecks -= 1;
+      }
+    }
 
     const artifactMatch=pathname.match(/^\/api\/runs\/([^/]+)\/([^/]+)\/nodes\/([^/]+)\/artifacts(?:\/([a-f0-9]{24})(\/asset)?)?$/);
     if(req.method==='GET' && artifactMatch) {

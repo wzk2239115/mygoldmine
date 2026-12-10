@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -94,6 +95,7 @@ function startServer(root, ui) {
       PORT: String(PORT),
       HOST: '127.0.0.1',
       CCUI_URL: 'http://127.0.0.1:1',
+      GOLDMINE_RECEIPT_PUBLIC_KEY_FILE: path.join(root, 'receipt-test-public.pem'),
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -167,7 +169,7 @@ async function openPage(endpoint) {
   }
 }
 
-async function main(root, fixture) {
+async function main(root, fixture, receiptTestKey) {
   await waitFor(`${BASE}/api/health`);
   const health = await fetch(`${BASE}/api/health`).then(response => response.json());
   assert.equal(health.repoRoot, root, '界面测试必须连接到隔离的服务');
@@ -476,7 +478,10 @@ async function main(root, fixture) {
     await sleep(150);
     assert.equal(await cdp.evaluate("document.querySelector('.page-title h1').innerText"), '系统架构');
     assert.match(await cdp.evaluate("document.querySelector('.arch-view').innerText"), /用户确认后，应用将选定范围的文本差异发送给模型/);
-    assert.match(await cdp.evaluate("document.querySelector('.arch-view').innerText"), /没有导入运行记录时，各阶段显示“无记录”/);
+    assert.match(await cdp.evaluate("document.querySelector('.arch-view').innerText"), /将选定的本地分支固定到一个提交，预览该提交中的源码。用户确认发送后生成只读审阅报告，记录分支名和完整提交编号/);
+    assert.match(await cdp.evaluate("document.querySelector('.arch-view').innerText"), /“项目审计流程”按顺序展示实际审计的八个节点。导入服务器的运行记录后可查看各节点状态；没有导入运行记录时，各节点显示“无记录”/);
+    assert.match(await cdp.evaluate("document.querySelector('.arch-view').innerText"), /完成与跳过按本次工作流的节点回执分别统计/);
+    assert.match(await cdp.evaluate("document.querySelector('.arch-view').innerText"), /回执提交只显示该回执明确记录的编号。点击“核验回执与产物”可核验签名和可预览产物的摘要/);
     assert.ok(await cdp.evaluate("document.body.innerText.includes('.runtime/state/') && document.body.innerText.includes('.runtime/work/')"));
     assert.equal(await cdp.evaluate("document.querySelectorAll('.arch-zone-card').length"), 5);
     assert.equal(await cdp.evaluate("document.querySelectorAll('.arch-stage, .arch-component').length"), 0);
@@ -705,6 +710,122 @@ async function main(root, fixture) {
     const tops = await cdp.evaluate("[...document.querySelectorAll('.refinery-execution .agentic-node-index')].map(e=>e.getBoundingClientRect().top)");
     assert.ok(Math.abs(tops[0] - tops[1]) < 1, '同一行节点编号应对齐');
 
+    const workflowDirectory = path.join(root, 'runs', fixture.project, `${fixture.runId}.meta`, 'workflows', 'receipt-check');
+    await mkdir(workflowDirectory, { recursive: true });
+    await writeFile(path.join(workflowDirectory, 'state.json'), JSON.stringify({
+      id: 'receipt-check', status: 'failed', current: 'verify',
+      steps: ['orchestrator', 'visual', 'verify', 'redteam-lab', 'redteam-agent', 'judge', 'learner'],
+      receipts: [
+        { node: 'orchestrator', status: 'completed' },
+        { node: 'visual', status: 'skipped', reason: '固定跳过原因' },
+      ],
+    }));
+    await cdp.evaluate("document.querySelector('.refinery-execution button[aria-label=\"刷新执行链\"]').click()");
+    for (let i = 0; i < 40; i += 1) {
+      if (await cdp.evaluate("document.querySelector('.refinery-execution [data-node-id=visual]').classList.contains('is-skipped')")) break;
+      await sleep(100);
+    }
+    const execution = '.refinery-execution';
+    assert.match(await cdp.evaluate(`document.querySelector('${execution} .agentic-pipeline-head p').innerText`), /已完成 1 个节点 · 已跳过 1 个节点 · 调度失败/);
+    for (const [node, status] of [
+      ['environment', 'blocked'], ['orchestrator', 'completed'], ['visual', 'skipped'],
+      ['verify', 'failed'], ['redteam-lab', 'not_started'],
+    ]) {
+      assert.ok(await cdp.evaluate(`document.querySelector('${execution} [data-node-id=${node}]').classList.contains('is-${status}')`));
+    }
+    assert.match(await cdp.evaluate(`document.querySelector('${execution} [data-node-id=redteam-lab]').title`), /工作流已停止，此节点未执行/);
+    await cdp.evaluate(`document.querySelector('${execution} .node-delivery-records summary').click()`);
+    assert.equal(await cdp.evaluate(`document.querySelectorAll('${execution} [data-delivery-node]').length`), 8);
+    assert.match(await cdp.evaluate(`document.querySelector('${execution} .node-delivery-records').innerText`), /未记录提交/);
+    assert.match(await cdp.evaluate(`document.querySelector('${execution} [data-delivery-node=verify]').innerText`), /失败\s+无回执/);
+    assert.match(await cdp.evaluate(`document.querySelector('${execution} [data-delivery-node=redteam-lab]').innerText`), /未执行\s+无回执/);
+    assert.match(await cdp.evaluate(`document.querySelector('${execution} [data-delivery-node=learner]').innerText`), /未执行\s+无回执/);
+
+    const commit = 'ab'.repeat(20);
+    await writeFile(path.join(path.dirname(path.dirname(workflowDirectory)), 'status.json'), JSON.stringify({ commit }));
+    const runDirectory = path.join(root, 'runs', fixture.project, fixture.runId);
+    const sourceCommit = 'cd'.repeat(20);
+    const writeArtifact = async (relative) => {
+      const file = path.join(runDirectory, relative);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, '{"source":"fixture"}\n');
+      return file;
+    };
+    const artifact = async (file) => ({ file, sha256: createHash('sha256').update(await readFile(file)).digest('hex') });
+    const buildRecord = await artifact(path.join(runDirectory + '.meta', 'env-phase.json'));
+    const auditRecord = await artifact(path.join(runDirectory, 'audit-report.md'));
+    const sceneRecord = await artifact(await writeArtifact('visual-rendered/visual-summary.json'));
+    const verifyRecord = await artifact(await writeArtifact('verify/agent/summary.json'));
+    const executionRecord = await artifact(await writeArtifact('redteam/agent-runs/receipt-fixture.json'));
+    const judgeRecord = await artifact(await writeArtifact('judge/receipt-fixture.json'));
+    const learningRecord = await artifact(await writeArtifact('rsi/stage-feedback/receipt-fixture.json'));
+    const receipts = [
+      { node: 'environment', status: 'completed', inputs: [], outputs: [buildRecord] },
+      { node: 'orchestrator', status: 'degraded', inputs: [buildRecord], outputs: [auditRecord] },
+      { node: 'visual', status: 'completed', inputs: [auditRecord], outputs: [{...sceneRecord, sha256: '0'.repeat(64)}] },
+      { node: 'verify', status: 'blocked', inputs: [auditRecord], outputs: [{file: verifyRecord.file}] },
+      { node: 'redteam-lab', status: 'skipped', inputs: [verifyRecord], outputs: [auditRecord] },
+      { node: 'redteam-agent', status: 'completed', inputs: [verifyRecord], outputs: [executionRecord] },
+      { node: 'judge', status: 'completed', inputs: [executionRecord], outputs: [judgeRecord] },
+      { node: 'learner', status: 'completed', inputs: [judgeRecord], outputs: [learningRecord], source_commit: sourceCommit },
+    ];
+    for (const receipt of receipts) {
+      if (receipt.node === 'redteam-lab') continue;
+      const message = Buffer.from(JSON.stringify(['goldmine-node-receipt-v1', fixture.project, fixture.runId, 'receipt-check', receipt]));
+      receipt.signature = sign(null, message, receiptTestKey).toString('base64');
+    }
+    receipts[1].source_commit = 'ef'.repeat(20);
+    await writeFile(path.join(workflowDirectory, 'state.json'), JSON.stringify({
+      id: 'receipt-check', status: 'completed', steps: receipts.map(receipt => receipt.node), receipts,
+    }));
+    await cdp.evaluate("document.querySelector('.refinery-execution button[aria-label=\"刷新执行链\"]').click()");
+    for (let i = 0; i < 40; i += 1) {
+      if (await cdp.evaluate(`document.querySelector('${execution} .node-delivery-records').innerText.includes('${commit}')`)) break;
+      await sleep(100);
+    }
+    const delivery = await cdp.evaluate(`document.querySelector('${execution} .node-delivery-records').innerText`);
+    assert.ok(delivery.includes(commit));
+    assert.doesNotMatch(delivery, /mygoldmine-system-/);
+    assert.match(delivery, /环境构建\s+已完成\s+已完成\s+未记录\s+0 个文件\s+1 个文件\s+env-phase\.json/);
+    assert.match(delivery, /场景构建\s+已跳过\s+已跳过\s+未记录\s+1 个文件\s+1 个文件（引用文件）/);
+    assert.ok((await cdp.evaluate(`document.querySelector('${execution} [data-delivery-node=learner]').innerText`)).includes(sourceCommit));
+    assert.equal((await fetch(`${BASE}/api/runs/${fixture.project}/${fixture.runId}/nodes/learner/receipt-check?workflow=outdated`)).status, 409);
+    for (const [node, expected] of [
+      ['environment', '摘要一致'], ['orchestrator', '摘要一致'], ['visual', '不匹配'],
+      ['verify', '缺少有效摘要'], ['redteam-lab', '产物无法读取'], ['redteam-agent', '摘要一致'],
+      ['judge', '摘要一致'], ['learner', '摘要一致'],
+    ]) {
+      const row = `${execution} [data-delivery-node=${node}]`;
+      await cdp.evaluate(`document.querySelector('${row} button').click()`);
+      for (let i = 0; i < 40; i += 1) {
+        if (await cdp.evaluate(`Boolean(document.querySelector('${row} .node-receipt-result'))`)) break;
+        await sleep(100);
+      }
+      assert.match(await cdp.evaluate(`document.querySelector('${row} .node-receipt-result').innerText`), new RegExp('^' + expected + ' 1 项'));
+      const signature = node === 'orchestrator' ? '回执签名无效' : node === 'redteam-lab' ? '回执未签名' : '回执签名有效';
+      assert.match(await cdp.evaluate(`document.querySelector('${row} .node-receipt-result').innerText`), new RegExp(signature));
+    }
+    const visualResult = `${execution} [data-delivery-node=visual] .node-receipt-result`;
+    await cdp.evaluate(`document.querySelector('${visualResult} summary').click()`);
+    assert.match(await cdp.evaluate(`document.querySelector('${visualResult} li').innerText`), /visual-summary\.json · 不匹配/);
+    const pipelineUrl = `${BASE}/api/runs/${fixture.project}/${fixture.runId}/pipeline`;
+    const beforeUpdate = await fetch(pipelineUrl).then(response => response.json());
+    const oldVersion = beforeUpdate.nodes.find(node => node.id === 'learner').receipt.version;
+    receipts.at(-1).outputs[0].sha256 = '0'.repeat(64);
+    await writeFile(path.join(workflowDirectory, 'state.json'), JSON.stringify({
+      id: 'receipt-check', status: 'completed', steps: receipts.map(receipt => receipt.node), receipts,
+    }));
+    const oldQuery = new URLSearchParams({ workflow: 'receipt-check', version: oldVersion });
+    assert.equal((await fetch(`${BASE}/api/runs/${fixture.project}/${fixture.runId}/nodes/learner/receipt-check?${oldQuery}`)).status, 409);
+    await cdp.evaluate("document.querySelector('.refinery-execution button[aria-label=\"刷新执行链\"]').click()");
+    const learnerRow = `${execution} [data-delivery-node=learner]`;
+    for (let i = 0; i < 40; i += 1) {
+      if (await cdp.evaluate(`!document.querySelector('${learnerRow} .node-receipt-result')`)) break;
+      await sleep(100);
+    }
+    assert.ok(await cdp.evaluate(`!document.querySelector('${learnerRow} .node-receipt-result')`));
+    assert.match(await cdp.evaluate(`document.querySelector('${visualResult} li').innerText`), /visual-summary\.json · 不匹配/);
+
   } finally {
     cdp?.close();
     await stop(browser);
@@ -718,8 +839,10 @@ const root = await mkdtemp(path.join(await realpath(tmpdir()), 'mygoldmine-syste
 let server;
 try {
   const fixture = await prepareSystemFixture(root);
+  const {publicKey, privateKey} = generateKeyPairSync('ed25519');
+  await writeFile(path.join(root, 'receipt-test-public.pem'), publicKey.export({type: 'spki', format: 'pem'}));
   server = startServer(root, fixture.ui);
-  await main(root, fixture);
+  await main(root, fixture, privateKey);
 } finally {
   await stop(server);
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

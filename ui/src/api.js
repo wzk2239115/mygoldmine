@@ -77,6 +77,8 @@ export const api = {
   learningSummary: (project, runId, evidence='') => request('/api/runs/'+encodeURIComponent(project)+'/'+encodeURIComponent(runId)+'/learning-summary'+(evidence?'?evidence='+encodeURIComponent(evidence):'')),
   pipeline: (project, runId) =>
     request(`/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(runId)}/pipeline`),
+  checkNodeReceipt: (project, runId, node, workflow, version) =>
+    request(`/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(node)}/receipt-check?${new URLSearchParams({ workflow, version })}`),
   visual: (project, runId) => request(`/api/visual/${encodeURIComponent(project)}/${encodeURIComponent(runId)}`),
   runs: () => request('/api/runs'),
   ccuiStatus: () => request('/api/ccui'),

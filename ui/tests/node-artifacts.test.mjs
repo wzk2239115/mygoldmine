@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {listNodeArtifacts,nodeArtifact,artifactText,artifactAsset} from '../server/node-artifacts.mjs';
+import {createHash} from 'node:crypto';
+import {listNodeArtifacts,nodeArtifact,artifactText,artifactAsset,verifyReceiptOutputs} from '../server/node-artifacts.mjs';
 
 function fixture(t) {
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'node-artifacts-'));
@@ -58,3 +59,29 @@ test('报告相对资源始终绑定所属批次，拒绝越界和链接',t=>{
  fs.rmSync(dir,{recursive:true});fs.symlinkSync(outside,dir);
  assert.throws(()=>artifactText(item),/产物路径已改变/);
  });
+
+test('按已登记的回执重新计算可预览产物的摘要，并拒绝核验清单之外的路径', async (t) => {
+ const {root, run} = fixture(t);
+ const report = path.join(fs.realpathSync(run.runDir), 'audit-report.md');
+ const digest = createHash('sha256').update('original').digest('hex');
+ fs.writeFileSync(report,'original');
+ fs.writeFileSync(path.join(root,'private.json'),'original');
+ const receipt = {outputs: [
+  {file:report,sha256:digest},
+  {file:report,sha256:'0'.repeat(64)},
+  {file:report,sha256:'bad'},
+  {file:path.join(root,'private.json'),sha256:digest},
+ ]};
+ const checked = await verifyReceiptOutputs(run,'orchestrator',receipt);
+ assert.deepEqual(checked.results, [
+  {name:'audit-report.md',status:'matched'},
+  {name:'audit-report.md',status:'mismatch'},
+  {name:'audit-report.md',status:'invalid_digest'},
+  {name:null,status:'unavailable'},
+ ]);
+ assert.deepEqual(await verifyReceiptOutputs(run,'orchestrator',{}),{total:null,counts:{matched:0,mismatch:0,unavailable:0,invalid_digest:0,limit:0,read_error:0},results:[]});
+ assert.equal((await verifyReceiptOutputs(run,'orchestrator',{outputs:[]})).total,0);
+ const limited = await verifyReceiptOutputs(run,'orchestrator',{outputs:Array(66).fill({file:report})});
+ assert.equal(limited.results.length,64);
+ assert.equal(limited.counts.limit,2);
+});
