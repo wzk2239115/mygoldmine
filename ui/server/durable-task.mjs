@@ -3,18 +3,18 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
+import {processIdentity as identity,childPids} from './process-identity.mjs';
 
 const self=fileURLToPath(import.meta.url);
 const read=file=>{try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}};
 function write(file,value){const temp=`${file}.${process.pid}.tmp`;fs.writeFileSync(temp,JSON.stringify(value,null,2));fs.renameSync(temp,file);}
-function identity(pid){try{const stat=fs.readFileSync(`/proc/${pid}/stat`,'utf8').split(') ')[1].split(' ');return stat[0]==='Z'?null:stat[19];}catch{return null;}}
 export function signalProcessTree(pid,signal,owned=null){
   if(!owned){
     owned=new Map();
     const visit=current=>{
       const start=identity(current);if(!start)return;
       owned.set(current,start);
-      try{for(const child of fs.readFileSync('/proc/'+current+'/task/'+current+'/children','utf8').trim().split(/\s+/).filter(Boolean))visit(Number(child));}catch{}
+      for(const child of childPids(current))visit(child);
     };visit(pid);
   }
   for(const [current,start] of [...owned].reverse())if(identity(current)===start){try{process.kill(current,signal);}catch{}}

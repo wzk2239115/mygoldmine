@@ -9,6 +9,7 @@ import path from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
+import {processIdentity,childPids} from './process-identity.mjs';
 import {labCandidates,prepareLabRetry} from './redteam-lab-retry.mjs';
 import {agentCandidates,prepareAgentRetry} from './redteam-agent-retry.mjs';
 import {judgeCandidates,prepareJudgeRetry} from './judge-retry.mjs';
@@ -114,14 +115,12 @@ function load(file) {
   return state;
 }
 function alive(pid) {
-  if(!Number.isInteger(pid)||pid<2)return false;
-  try{process.kill(pid,0);return fs.readFileSync(`/proc/${pid}/stat`,'utf8').split(') ')[1]?.[0]!=='Z';}catch{return false;}
+  return processIdentity(pid)!==null;
 }
 function terminateTree(pid,signal='SIGTERM') {
   if(!Number.isInteger(pid)||pid<2||pid===process.pid)return;
   try {
-    const children=fs.readFileSync(`/proc/${pid}/task/${pid}/children`,'utf8').trim().split(/\s+/).filter(Boolean).map(Number);
-    for(const child of children)terminateTree(child,signal);
+    for(const child of childPids(pid))terminateTree(child,signal);
     process.kill(pid,signal);
   }catch{}
 }

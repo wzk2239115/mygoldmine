@@ -2,6 +2,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
 import {spawn,spawnSync} from 'node:child_process';
+import {processIdentity} from './process-identity.mjs';
 
 function update(repo,action,id,project,file) {
  const args=Object.entries({repo,action,id,project,file,pid:String(process.pid)}).flatMap(([k,v])=>['--'+k,v]);
@@ -23,8 +24,8 @@ export function releaseProjectSlot(repo,id,project,file){return update(repo,'rel
 export function recoverProjectQueue(repo) {
  let data;try{data=JSON.parse(fs.readFileSync(path.join(repo,'.runtime/state/project-admission/queue.json'),'utf8'));}catch{return;}
  for(const ticket of data.tickets || []) {
-  let token;try{const parts=fs.readFileSync('/proc/'+ticket.pid+'/stat','utf8').split(') ')[1].split(' ');token=parts[0]==='Z'?null:parts[19];}catch{}
-  if(token && token===ticket.token)continue;
+  const token=processIdentity(ticket.pid);
+  if(token && (!ticket.token || token===ticket.token))continue;
   if(ticket.status!=='queued' || !path.resolve(ticket.file).startsWith(path.join(repo,'runs')+path.sep))continue;
   let state;try{state=JSON.parse(fs.readFileSync(ticket.file,'utf8'));}catch{continue;}
   const workflow=state.engine==='claude-workflow';

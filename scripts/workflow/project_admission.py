@@ -5,6 +5,7 @@ import argparse
 import fcntl
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -17,11 +18,35 @@ def read(file, default=None):
 
 
 def process_token(pid):
+    """进程启动时刻：同一 pid 复用时值会变化。Linux 读 /proc，其他系统用 ps。"""
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text().split(") ")[1].split()
-        return fields[19] if fields[0] != "Z" else None
-    except (OSError, IndexError):
+        pid = int(pid)
+    except (TypeError, ValueError):
         return None
+    if pid < 2:
+        return None
+    if Path("/proc/self/stat").exists():
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_text().split(") ")[1].split()
+            return fields[19] if fields[0] != "Z" else None
+        except (OSError, IndexError):
+            return None
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "stat=", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    line = result.stdout.strip()
+    if result.returncode != 0 or not line:
+        return None
+    parts = line.split(None, 1)
+    if len(parts) != 2 or parts[0].startswith("Z"):
+        return None
+    return " ".join(parts[1].split()) or None
 
 
 def update(repo, action, identifier, project, file, pid):
