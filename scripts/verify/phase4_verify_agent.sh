@@ -84,6 +84,7 @@ FINDING_ID_FILTER=""
 OCCURRENCE_ID=""
 SEMANTIC_ID=""
 RUN_ID_OVERRIDE=""
+IMAGE_ID=""
 VERIFY_RUNNER="${VERIFY_RUNNER:-$REPO_ROOT/scripts/verify/run_verify.sh}"
 
 while [ "$#" -gt 0 ]; do
@@ -114,6 +115,7 @@ done
 [ -n "$PROJECT" ] || die "缺少 --project"
 [ -n "$RUN_DIR" ] || die "缺少 --run-dir"
 [ -n "$IMAGE" ] || die "缺少 --image"
+IMAGE_ID="$(docker image inspect "$IMAGE" --format '{{.Id}}' 2>/dev/null || true)"
 [ -n "$SOURCE" ] || die "缺少 --source"
 [ -n "$SEVERITY" ] || die "--severity 不能为空"
 [[ "$MAX" =~ ^[1-9][0-9]*$ ]] || die "--max 必须正整数: $MAX"
@@ -260,15 +262,60 @@ write_synth_report() {
     } > "$dir/verify-report.md"
 }
 
+# 框架在智能体提交后再补写身份字段时必须重新验收，否则已验收回执的摘要
+# 与实际文件不一致，批次边界会把真实结论判成交付失败。
+refresh_verify_receipt() {
+    local report="$1"
+    python3 - "$REPO_ROOT" "$(dirname "$report")" "$report" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root, folder, report = (Path(value) for value in sys.argv[1:4])
+sys.path.insert(0, str(root / 'scripts' / 'stages'))
+from submission import submit
+
+data = json.loads(report.read_text(encoding='utf-8'))
+limitations = data.get('limitations')
+limitations = limitations if isinstance(limitations, list) else []
+if data.get('verdict') in ('blocked', 'inconclusive') and not limitations:
+    limitations = [data.get('reason') or '候选验证受阻']
+receipt = submit('verify', folder, {
+    'artifact': str(report),
+    'summary': data.get('reason') or '框架补充候选身份字段后重新验收',
+    'limitations': limitations,
+})
+if receipt.get('decision') != 'accepted':
+    raise SystemExit('补充身份字段后重新验收失败：' + str(receipt.get('errors')))
+PY
+}
+
 enrich_report_identity() {
     local report="$1"
     [ -f "$report" ] && jq -e . "$report" >/dev/null 2>&1 || return 0
-    local tmp="$report.identity.$$"
-    jq --arg occ "$OCCURRENCE_ID" --arg sem "$SEMANTIC_ID" --arg run "$RUN_ID_VALUE" '
-        (if $occ != "" then .occurrence_id = (.occurrence_id // $occ) else . end)
-        | (if $sem != "" then .semantic_id = (.semantic_id // $sem) else . end)
-        | (if $run != "" then .run_id = (.run_id // $run) else . end)
-    ' "$report" > "$tmp" && mv "$tmp" "$report" || rm -f "$tmp"
+    local folder evidence_class changed
+    folder="$(dirname "$report")"
+    evidence_class=""
+    # 证据级别与镜像编号是宿主执行事实：智能体只写结论，缺失时由这里补齐，
+    # 否则第 5 阶段会因 image_id/evidence_class 为空而排除真实结论。
+    if [ -f "$folder/verdict.json" ] && jq -e . "$folder/verdict.json" >/dev/null 2>&1; then
+        evidence_class="$(jq -r '.evidence_class // ""' "$folder/verdict.json" 2>/dev/null)"
+    fi
+    if ! changed="$(python3 "$REPO_ROOT/scripts/verify/report_identity.py" \
+        --report "$report" --folder "$folder" \
+        --image "$IMAGE" --image-id "$IMAGE_ID" \
+        --occurrence-id "$OCCURRENCE_ID" --semantic-id "$SEMANTIC_ID" \
+        --run-id "$RUN_ID_VALUE" --evidence-class "$evidence_class")"; then
+        log "警告：报告身份字段补齐失败，保留原报告：$report"
+        return 1
+    fi
+    # 字段齐全时保持原字节不动，避免让已验收回执的摘要失效。
+    [ "$changed" = "changed" ] || return 0
+    if refresh_verify_receipt "$report"; then
+        return 0
+    fi
+    log "警告：报告身份字段写入后重新验收失败，批次边界会按未通过处理：$report"
+    return 1
 }
 
 report_valid() {
@@ -576,8 +623,8 @@ for entry in "${SELECTED[@]}"; do
     mkdir -p "$OUTPUT/inputs/$sid" "$OUTPUT/$sid"
     jq -nc --arg id "$sid" --argjson entry "$entry" '{id:$id,entry:$entry}' >> "$JOBS_FILE"
 done
-export PROJECT RUN_DIR RUN_ID_VALUE IMAGE SOURCE MODEL MODEL_RAW OUTPUT ENV_MANIFEST VERIFY_TIMEOUT AGENT_TIMEOUT CLAUDE_BIN VERIFY_RUNNER REPO_ROOT OCCURRENCE_ID SEMANTIC_ID
-export -f log die find_harness write_synth_report enrich_report_identity report_valid load_report invoke_runner build_prompt verify_one
+export PROJECT RUN_DIR RUN_ID_VALUE IMAGE IMAGE_ID SOURCE MODEL MODEL_RAW OUTPUT ENV_MANIFEST VERIFY_TIMEOUT AGENT_TIMEOUT CLAUDE_BIN VERIFY_RUNNER REPO_ROOT OCCURRENCE_ID SEMANTIC_ID
+export -f log die find_harness write_synth_report refresh_verify_receipt enrich_report_identity report_valid load_report invoke_runner build_prompt verify_one
 python3 "$REPO_ROOT/scripts/verify/parallel.py" --delivery-project "$PROJECT" --jobs "$JOBS" --attempts "$([ "$DRAIN" -eq 1 ] && echo 2 || echo 1)" --input "$JOBS_FILE" --output "$OUTPUT" &
 SCHEDULER_PID=$!
 trap 'kill -TERM "$SCHEDULER_PID" 2>/dev/null; wait "$SCHEDULER_PID"; exit 130' INT TERM

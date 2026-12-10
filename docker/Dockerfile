@@ -56,8 +56,10 @@ RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && npm cache clean --force \
     && claude --version
 
-# 非 root 用户：默认 UID/GID 1000，构建期可覆盖
-RUN groupadd --gid "${GID}" miner 2>/dev/null || true \
+# 非 root 用户：默认 UID/GID 1000，构建期可覆盖。
+# macOS 宿主上 `id -g` 常为 20，与 Debian 的 dialout 组同号；此时用 -o 允许重复 GID，
+# 保证后续脚本里的 `chown miner:miner` 仍然可用；文件归属同时用数字 UID:GID 兜底。
+RUN if getent group "${GID}" >/dev/null 2>&1; then groupadd -o --gid "${GID}" miner; else groupadd --gid "${GID}" miner; fi \
     && useradd --uid "${UID}" --gid "${GID}" --create-home --shell /bin/bash miner 2>/dev/null || true
 
 WORKDIR /opt/mygoldmine
@@ -76,7 +78,7 @@ RUN python3 /opt/mygoldmine/scripts/runner/smoke_runner.py --command "claude --v
 
 RUN mkdir -p /workspace/repo /runs /target \
     && chmod +x /opt/mygoldmine/scripts/mine/entrypoint.sh \
-    && chown -R miner:miner /opt/mygoldmine /workspace /runs /home/miner
+    && chown -R "${UID}:${GID}" /opt/mygoldmine /workspace /runs /home/miner
 
 ENV HOME=/home/miner \
     MYGOLDMINE_HOME=/opt/mygoldmine \

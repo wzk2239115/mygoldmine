@@ -385,6 +385,136 @@ def test_phase4_retry_uses_previous_failure_to_recover_automatically(tmp_path):
     assert summary["counts"] == {"confirmed": 3}
     assert all(row["attempts"] == 2 and not row["retry_exhausted"] for row in summary["findings"])
 
+def _reporting_claude(tmp_path: Path, *, include_run_id: bool, complete: bool = True) -> Path:
+    """Agent that writes a report through the real delivery tool, like verify-agent."""
+    run_id_arg = "'20260101T000000Z'" if include_run_id else "''"
+    complete_arg = "True" if complete else "False"
+    return _write_executable(
+        tmp_path / ("reporting-with-id.sh" if include_run_id else "reporting.sh"),
+        """#!/usr/bin/env bash
+set -eu
+run="$VERIFY_RUN_DIR"
+mkdir -p "$run/evidence" "$run/harness"
+printf 'benign evidence\\n' > "$run/evidence/marker.txt"
+printf '#!/bin/sh\\nexit 0\\n' > "$run/harness/harness.sh"
+"""
+        + f"python3 - \"$PHASE4_REPO_ROOT\" \"$run\" {run_id_arg} {complete_arg} <<'PY'\n"
+        + """
+import json
+import sys
+from pathlib import Path
+
+root, run, run_id = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+complete = sys.argv[4] == "True"
+report = {
+    "project": "demo",
+    "finding_id": run.name,
+    "verdict": "confirmed",
+    "reason": "runtime marker confirmed",
+}
+if complete:
+    report["evidence"] = ["evidence/marker.txt"]
+    report["harness"] = "harness/harness.sh"
+    report["image"] = "fake:demo"
+    report["evidence_class"] = "runtime"
+else:
+    # Like verify-agent: absolute attachment paths and host facts left to the framework.
+    report["evidence"] = [str(run / "evidence" / "marker.txt")]
+    report["harness"] = str(run / "harness" / "harness.sh")
+    report["artifacts"] = {"report_md": str(run / "verify-report.md")}
+if run_id:
+    report["run_id"] = run_id
+(run / "verdict.json").write_text(
+    json.dumps({"verdict": "confirmed", "evidence_class": "runtime"}), encoding="utf-8"
+)
+# Compact formatting: any rewrite by the framework would change the bytes and break the receipt.
+(run / "verify-report.json").write_text(json.dumps(report, separators=(",", ":")), encoding="utf-8")
+(run / "verify-report.md").write_text("# report\\n", encoding="utf-8")
+sys.path.insert(0, str(root / "scripts" / "stages"))
+from submission import submit
+receipt = submit("verify", run, {
+    "artifact": str(run / "verify-report.json"),
+    "summary": "runtime marker confirmed",
+    "limitations": [],
+})
+if receipt["decision"] != "accepted":
+    raise SystemExit(str(receipt["errors"]))
+PY
+exit 0
+""",
+    )
+
+
+def test_identity_enrichment_keeps_accepted_bytes_when_fields_present(tmp_path):
+    run_dir = _fake_report(tmp_path)
+    result = _run_phase4(
+        tmp_path,
+        run_dir,
+        claude_bin=_reporting_claude(tmp_path, include_run_id=True),
+        runner=_fake_runner(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    out = tmp_path / "verify-out"
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["counts"] == {"confirmed": 2}
+    assert all(row["delivery_status"] == "accepted" for row in summary["findings"])
+    for sid in ("F-high", "F-critical"):
+        report = out / sid / "verify-report.json"
+        data = json.loads(report.read_text())
+        assert data["verdict"] == "confirmed"
+        # 字段已齐全时框架不得重排 JSON，否则已验收回执的摘要会失效。
+        assert report.read_text() == json.dumps(data, separators=(",", ":"))
+
+
+def test_identity_enrichment_reaccepts_report_after_adding_run_id(tmp_path):
+    run_dir = _fake_report(tmp_path)
+    result = _run_phase4(
+        tmp_path,
+        run_dir,
+        claude_bin=_reporting_claude(tmp_path, include_run_id=False),
+        runner=_fake_runner(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    out = tmp_path / "verify-out"
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["counts"] == {"confirmed": 2}
+    assert all(row["delivery_status"] == "accepted" for row in summary["findings"])
+    for sid in ("F-high", "F-critical"):
+        data = json.loads((out / sid / "verify-report.json").read_text())
+        assert data["run_id"] == "20260101T000000Z"
+        receipts = sorted((out / sid / ".stage-submissions" / "verify").glob("*.json"))
+        assert receipts
+        newest = json.loads(max(receipts, key=lambda p: p.stat().st_mtime).read_text())
+        assert newest["decision"] == "accepted"
+
+
+def test_identity_enrichment_fills_host_facts_and_normalizes_paths(tmp_path):
+    """智能体只写结论时，框架补齐镜像/证据级别并把绝对附件路径改为相对路径。"""
+    run_dir = _fake_report(tmp_path)
+    result = _run_phase4(
+        tmp_path,
+        run_dir,
+        claude_bin=_reporting_claude(tmp_path, include_run_id=True, complete=False),
+        runner=_fake_runner(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    out = tmp_path / "verify-out"
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["counts"] == {"confirmed": 2}
+    assert all(row["delivery_status"] == "accepted" for row in summary["findings"])
+    for sid in ("F-high", "F-critical"):
+        data = json.loads((out / sid / "verify-report.json").read_text())
+        assert data["image"] == "fake:demo"
+        assert data["evidence_class"] == "runtime"
+        assert data["evidence"] == ["evidence/marker.txt"]
+        assert data["harness"] == "harness/harness.sh"
+        assert data["artifacts"] == {"report_md": "verify-report.md"}
+        receipts = sorted((out / sid / ".stage-submissions" / "verify").glob("*.json"))
+        assert receipts
+        newest = json.loads(max(receipts, key=lambda p: p.stat().st_mtime).read_text())
+        assert newest["decision"] == "accepted"
+
+
 def test_failed_agent_cannot_confirm_from_partial_report(tmp_path):
     run_dir = _fake_report(tmp_path)
     claude = _write_executable(tmp_path / "partial.sh", """#!/bin/sh

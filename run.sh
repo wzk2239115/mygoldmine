@@ -15,6 +15,12 @@ set -uo pipefail
 SCRIPT_PATH="$(realpath "${BASH_SOURCE[0]}")"
 REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 MINER="$REPO_ROOT/scripts/mine/mine_one_docker.sh"
+
+# 宿主 ~/.claude/settings.json 里的 env 会覆盖各阶段设置的 360 兼容端点，
+# 导致模型名在其他服务上被判定为未知。统一使用仓库内的独立配置目录，
+# 让第 0、4、5、6 阶段的 Claude 调用都读取同一份干净配置。
+export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$REPO_ROOT/.runtime/claude-config}"
+mkdir -p "$CLAUDE_CONFIG_DIR"
 RENDERER="$REPO_ROOT/scripts/mine/render_claude_log.py"
 
 die() { printf '[run] ERROR: %s\n' "$*" >&2; exit "${2:-1}"; }
@@ -757,8 +763,14 @@ sup_args=(
 [ "$SKIP_VISUAL" -eq 1 ] && sup_args+=(--skip-visual)
 [ "$SKIP_REDTEAM" -eq 1 ] && sup_args+=(--skip-redteam)
 
-setsid nohup bash "$SCRIPT_PATH" --supervise "${sup_args[@]}" \
-    > "$META/supervisor.log" 2>&1 < /dev/null &
+# macOS 自带的 shell 环境没有 setsid；有就新建会话，没有就退化为 nohup 后台运行。
+if command -v setsid >/dev/null 2>&1; then
+    setsid nohup bash "$SCRIPT_PATH" --supervise "${sup_args[@]}" \
+        > "$META/supervisor.log" 2>&1 < /dev/null &
+else
+    nohup bash "$SCRIPT_PATH" --supervise "${sup_args[@]}" \
+        > "$META/supervisor.log" 2>&1 < /dev/null &
+fi
 SPID=$!
 echo "$SPID" > "$META/supervisor.pid"
 

@@ -53,7 +53,9 @@ runs/<project>/<ts>/──rw──────────────> /runs
 - 预装：`git jq ripgrep curl ca-certificates nodejs npm`、Python `tree-sitter`、
   `tree-sitter-language-pack`；安装 Claude Code 命令行工具（版本固定，构建参数可覆盖）。
 - 非 root：创建 `miner` 用户，构建参数 `UID/GID` 默认 1000；运行时可 `--user $(id -u):$(id -g)`
-  以匹配宿主挂载权限。`HOME=/home/miner`，并预建 `/runs`、`/workspace`。
+  以匹配宿主挂载权限。`HOME=/home/miner`，并预建 `/runs`、`/workspace`。macOS 宿主上
+  `id -g` 常为 20，与 Debian 的 `dialout` 组同号；镜像只在该 GID 未被占用时新建组，
+  文件归属统一用数字 `UID:GID`，因此不需要修改宿主用户组。
 - 不安装 Docker 命令行工具，不挂载 `/var/run/docker.sock`；容器内不能启动兄弟容器。
 - 入口：`scripts/mine/entrypoint.sh`，支持 `--dry-run`，只打印配置与将执行的命令。
 
@@ -90,6 +92,10 @@ ln -s /opt/mygoldmine/.claude /workspace/repo/.claude
 - 宿主 `runs/` 需对运行 UID 可写；若 UID 不一致，用 `--user "$(id -u):$(id -g)"` 并在
   镜像中保证该 UID 对 `/home/miner`、`/workspace` 可写（或改用命名卷）。
 - 凭据只通过 `-e ANTHROPIC_API_KEY`（值来自宿主环境变量）注入，不写文件、不进命令行参数。
+- 宿主侧第 0、4、5、6 阶段通过 `CLAUDE_CONFIG_DIR=.runtime/claude-config` 使用独立配置目录，
+  避免宿主 `~/.claude/settings.json` 里的 `env.ANTHROPIC_BASE_URL` 覆盖脚本设置的 360
+  兼容端点（否则模型名会发往其他服务并被判定为未知）。容器内仍使用镜像自身的配置目录，
+  不会继承宿主路径。
 
 ## 5. 网络策略
 

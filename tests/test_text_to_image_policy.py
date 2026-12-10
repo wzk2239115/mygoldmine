@@ -18,6 +18,22 @@ delivery = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(delivery)
 
 
+def test_report_assembly_keeps_every_attack_scene(tmp_path):
+    attacks = [
+        {"finding_id": f"F-{index}", "label": f"场景 {index}",
+         "scene": {"attacker": ["输入"], "victim": ["处理"]}}
+        for index in range(1, 13)
+    ]
+    model = tmp_path / "model.json"
+    model.write_text(json.dumps({"project": "demo", "trees": {"attacks": attacks}}))
+    output = tmp_path / "output"
+    subprocess.run([sys.executable, str(SCRIPTS / "render_diagrams.py"), "--model", str(model),
+                    "--out-dir", str(output)], check=True, capture_output=True)
+    text = (output / "report-illustrated.md").read_text()
+    for attack in attacks:
+        assert f"### {attack['finding_id']} " in text
+
+
 def test_report_assembly_never_draws_svg_or_uses_svg_fallback(tmp_path):
     model = tmp_path / "model.json"
     model.write_text(json.dumps({"project": "demo", "trees": {"attacks": [

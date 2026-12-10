@@ -58,7 +58,7 @@ def render_report(model, run_dir, out_dir):
         "## 3. 攻击路径",
         "",
     ]
-    for attack in model.get("trees", {}).get("attacks", [])[:8]:
+    for attack in model.get("trees", {}).get("attacks", []):
         fid = attack.get("finding_id") or attack.get("id", "finding").split(":")[-1]
         scene = attack.get("scene") or {}
         director = load_director(out_dir, fid)
