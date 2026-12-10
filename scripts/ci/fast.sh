@@ -38,6 +38,8 @@ if command -v ruff >/dev/null 2>&1; then
         tests/test_agentic_propose.py \
         tests/test_clean_operation.py \
         scripts/mine/check_report.py \
+        scripts/workflow/audit_scope.py \
+        tests/test_audit_scope.py \
         scripts/audit/check_orchestration.py \
         scripts/audit/read_coverage.py \
         scripts/stages/exploration.py \

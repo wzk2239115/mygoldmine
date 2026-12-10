@@ -141,6 +141,28 @@ COMMIT="$(git -C "$TARGET_REAL" rev-parse HEAD 2>/dev/null || true)"
 BRANCH="${TARGET_BRANCH:-$(git -C "$TARGET_REAL" rev-parse --abbrev-ref HEAD 2>/dev/null || true)}"
 [ -n "$BRANCH" ] || BRANCH="detached"
 
+AUDIT_SCOPE_DIR="${AUDIT_SCOPE_DIR:-}"
+if [ -z "$AUDIT_SCOPE_DIR" ] && [ -f "$RUN_DIR/scope.json" ]; then
+    AUDIT_SCOPE_DIR="$RUN_DIR"
+fi
+if [ -n "$AUDIT_SCOPE_DIR" ] && [ ! -f "$AUDIT_SCOPE_DIR/scope.json" ]; then
+    log "WARN: 审计范围目录缺少 scope.json，按整仓审计"
+    AUDIT_SCOPE_DIR=""
+fi
+AUDIT_SCOPE_FILE="${AUDIT_SCOPE_FILE:-${AUDIT_SCOPE_DIR:+$AUDIT_SCOPE_DIR/scope.json}}"
+export AUDIT_SCOPE_DIR AUDIT_SCOPE_FILE
+
+scope_section() {
+    [ -n "$AUDIT_SCOPE_FILE" ] && [ -f "$AUDIT_SCOPE_FILE" ] || return 0
+    local script="$MYGOLDMINE_HOME/scripts/workflow/audit_scope.py"
+    [ -f "$script" ] || return 0
+    local mode
+    mode="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode","full"))' "$AUDIT_SCOPE_FILE" 2>/dev/null || echo full)"
+    [ "$mode" = "full" ] && return 0
+    python3 "$script" brief --scope "$AUDIT_SCOPE_FILE" 2>/dev/null || true
+    printf '\n'
+}
+
 build_prompt() {
     cat <<EOF
 你是 mygoldmine 的安全审计执行者。请对当前工作目录中的目标源码做安全审计。
@@ -153,6 +175,7 @@ $(python3 "${MYGOLDMINE_HOME}/scripts/config/language.py" --prompt 2>/dev/null |
 - 可写工作副本: ${TARGET_REAL}
 - 产物目录: ${RUN_DIR}
 
+$(scope_section)
 ## 要求
 1. 使用 ${AGENT} 智能体执行完整审计流程（项目画像、路由/认证分析、按语言与框架的漏洞分析、报告生成）。
 2. 只分析本地源码，不访问公网，不读取目标目录之外的宿主路径。
@@ -473,6 +496,10 @@ write_meta() {
     local report_md_present="false" report_json_present="false"
     [ -s "$REPORT_MD" ] && report_md_present="true"
     [ -s "$REPORT_JSON" ] && report_json_present="true"
+    local scope_json="{}"
+    if [ -n "$AUDIT_SCOPE_FILE" ] && [ -f "$AUDIT_SCOPE_FILE" ]; then
+        scope_json="$(jq -c '{mode:(.mode // "full"), base:(.base // ""), head:(.head // ""), merge_base:(.merge_base // ""), compare_base:(.compare_base // false), base_available:(.base_available // true), files:((.summary.files) // 0)}' "$AUDIT_SCOPE_FILE" 2>/dev/null || echo '{}')"
+    fi
 
     local tmp="$META.tmp.$$"
     if ! jq -n \
@@ -495,12 +522,14 @@ write_meta() {
         --argjson report_md_present "$report_md_present" \
         --argjson report_json_present "$report_json_present" \
         --argjson reports_complete "$reports_complete_json" \
+        --argjson scope "$scope_json" \
         '{
             schema_version: ($schema_version | tonumber),
             project: $project,
             target_url: $target_url,
             commit: $commit,
             branch: $branch,
+            scope: $scope,
             started_at: $started_at,
             ended_at: $ended_at,
             duration_seconds: $duration_seconds,
@@ -548,6 +577,7 @@ finalize() {
     if [ -s "$REPORT_MD" ] && [ -s "$REPORT_JSON" ]; then
         python3 "$REPO_ROOT/scripts/mine/check_report.py" \
             --report "$REPORT_JSON" --output "$RUN_DIR/report-quality.json" \
+            --scope-file "${AUDIT_SCOPE_FILE:-$RUN_DIR/scope.json}" \
             --fail-missing --fail-language \
             >> "$RUN_DIR/report-quality.log" 2>&1 || quality_rc=$?
         if [ "$quality_rc" -eq 0 ]; then

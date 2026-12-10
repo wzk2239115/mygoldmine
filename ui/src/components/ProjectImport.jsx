@@ -10,6 +10,8 @@ export default function ProjectImport({ onImported }) {
   const [source, setSource] = useState('');
   const [project, setProject] = useState('');
   const [commit, setCommit] = useState('');
+  const [auditScope, setAuditScope] = useState('commit');
+  const [scopeBase, setScopeBase] = useState('');
   const [commits, setCommits] = useState([]);
   const [commitsLoading, setCommitsLoading] = useState(false);
   const [commitsLoadingMore, setCommitsLoadingMore] = useState(false);
@@ -122,6 +124,7 @@ export default function ProjectImport({ onImported }) {
     const nextSource = sourceByKind.current[nextKind];
     setKind(nextKind);
     setSource(nextSource);
+    setAuditScope(nextKind === 'github' ? 'commit' : 'full');
     setError('');
     setImportInfo([]);
     directoryRequest.current += 1;
@@ -146,13 +149,17 @@ export default function ProjectImport({ onImported }) {
     setImportInfo([]);
     setError('');
     try {
-      const result = await api.importWithProgress({ kind, source, project, commit: kind === 'github' ? commit : '' }, (item) => {
+      const scope = kind === 'github'
+        ? { auditScope, scopeBase: auditScope === 'branch' ? scopeBase : '' }
+        : { auditScope: 'full' };
+      const result = await api.importWithProgress({ kind, source, project, commit: kind === 'github' ? commit : '', ...scope }, (item) => {
         setImportInfo((current) => [...current, item].slice(-150));
       }, importController.current.signal);
       setOpen(false);
       setSource('');
       setProject('');
       setCommit('');
+      setScopeBase('');
       await onImported(result);
     } catch (submitError) {
       setError(importController.current?.signal.aborted ? '已请求取消导入，服务器正在停止任务并清理本次新建内容。' : submitError.message);
@@ -293,10 +300,36 @@ export default function ProjectImport({ onImported }) {
                   {commitsError ? <small className="project-import-branch-error" role="alert">读取提交版本失败：{commitsError}，请重试。</small> : null}
                 </div>
               ) : null}
+              {kind === 'github' ? (
+                <div className="project-import-field">
+                  <span id="project-import-scope-label">审计范围</span>
+                  <div className="project-import-scope" role="group" aria-labelledby="project-import-scope-label">
+                    <button type="button" className={cx(auditScope === 'commit' && 'is-active')} aria-pressed={auditScope === 'commit'} disabled={busy} onClick={() => setAuditScope('commit')}>此提交</button>
+                    <button type="button" className={cx(auditScope === 'branch' && 'is-active')} aria-pressed={auditScope === 'branch'} disabled={busy} onClick={() => setAuditScope('branch')}>此分支</button>
+                    <button type="button" className={cx(auditScope === 'full' && 'is-active')} aria-pressed={auditScope === 'full'} disabled={busy} onClick={() => setAuditScope('full')}>整仓</button>
+                  </div>
+                  {auditScope === 'branch' ? (
+                    <input
+                      disabled={busy}
+                      value={scopeBase}
+                      onChange={(event) => setScopeBase(event.target.value)}
+                      placeholder="基础分支，例如 main；留空则使用默认分支"
+                      aria-label="基础分支"
+                    />
+                  ) : null}
+                  <small>
+                    {auditScope === 'commit'
+                      ? '只深入检查所选提交相对父提交的变更；未变更区域仅作上下文，不写成已覆盖。'
+                      : auditScope === 'branch'
+                        ? '以基础分支与所选提交的合并基点为基线，审计该分支的累计改动。'
+                        : '审计所选提交快照的整个仓库，不做差异归属。'}
+                  </small>
+                </div>
+              ) : null}
               <p className="project-import-note">
                 {kind === 'github'
                   ? '仅下载所选公开提交版本，不收集访问令牌。已有完整源码不会被覆盖，未完成下载会备份后重试。'
-                  : '直接审计服务器当前目录，不复制源码，也不切换分支。'}
+                  : '按整仓范围直接审计服务器当前目录，不复制源码，也不切换分支。'}
               </p>
               {error ? <div className="project-import-error" role="alert">{error}</div> : null}
 

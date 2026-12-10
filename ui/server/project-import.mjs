@@ -90,7 +90,12 @@ export function parseProjectImport(body = {}) {
   }
   const commit = text(body.commit, 40).toLowerCase();
   if (commit && (kind !== 'github' || !/^[a-f0-9]{40}$/.test(commit))) throw new ProjectImportError('提交版本必须是完整的 40 位提交编号');
-  return { kind, project, branch, ...(commit ? { commit } : {}), localPath, ...(source || {}) };
+  const auditScope = text(body.auditScope, 20) || (commit ? 'commit' : 'full');
+  if (!['full', 'commit', 'branch'].includes(auditScope)) throw new ProjectImportError('审计范围必须是整仓、此提交或此分支');
+  const scopeBase = text(body.scopeBase, 200);
+  if (scopeBase.startsWith('-') || /[\x00-\x20\x7f]/.test(scopeBase)) throw new ProjectImportError('范围基线分支名称无效');
+  const scope = { mode: auditScope, base: scopeBase, head: auditScope === 'commit' ? commit : '', compareBase: body.compareBase === true };
+  return { kind, project, branch, ...(commit ? { commit } : {}), auditScope, scope, localPath, ...(source || {}) };
 }
 
 export function executeProcess(command, args, { cwd, timeout = 600000, idleTimeout = 0, env = process.env, maxOutput = 65536, onOutput = () => {}, signal } = {}) {
@@ -196,16 +201,34 @@ export function createProjectImporter({
   const projectsFile = path.join(repoRoot, 'ui', 'data', 'projects.json');
   const manifestFile = path.join(targetsRoot, 'manifest.json');
   let queue = Promise.resolve();
-  function auditCommand(target,project,runDir) {
+  function auditCommand(target,project,runDir,scope={}) {
     const native=path.join(repoRoot,'ui/server/claude-workflows.mjs'),args=getModelArgs();
     if(process.env.GOLDMINE_NATIVE_WORKFLOW!=='0' && fs.existsSync(native)) {
       const roles={'--model':'audit','--env-model':'environment','--visual-model':'visual','--verify-model':'verify','--redteam-model':'redteam','--judge-model':'judge'},models={};
       for(let index=0;index<args.length-1;index++)if(roles[args[index]])models[roles[args[index]]]=args[++index];
-      return {command:process.execPath,args:[native,'--launch',JSON.stringify({runDir,source:target,project,models})]};
+      return {command:process.execPath,args:[native,'--launch',JSON.stringify({runDir,source:target,project,models,scope})]};
     }
-    return {command:'bash',args:[path.join(repoRoot,'run.sh'),target,'--project',project,'--run-dir',runDir,...args]};
+    const scopeArgs=[],mode=['full','commit','range','branch'].includes(scope.mode)?scope.mode:'full';
+    scopeArgs.push('--scope-mode',mode);
+    if(scope.base)scopeArgs.push('--scope-base',scope.base);
+    if(scope.head)scopeArgs.push('--scope-head',scope.head);
+    if(scope.compareBase)scopeArgs.push('--compare-base');
+    return {command:'bash',args:[path.join(repoRoot,'run.sh'),target,'--project',project,'--run-dir',runDir,...scopeArgs,...args]};
   }
 
+
+  async function ensureCleanWorkingTree(run, target) {
+    const dirty = await gitValue(run, target, ['status', '--porcelain']);
+    if (dirty.trim()) throw new ProjectImportError('现有仓库有未提交改动，不能切换版本；请先清理工作区', 409);
+  }
+
+  async function unshallow(run, target, progress, reason) {
+    const shallow = await gitValue(run, target, ['rev-parse', '--is-shallow-repository']);
+    if (shallow !== 'true') return;
+    progress(`正在补全版本历史（${reason}）`);
+    const result = await run('git', ['-C', target, 'fetch', '--progress', '--unshallow', '--no-tags', 'origin'], { cwd: repoRoot, timeout: 0, idleTimeout: 180000, onOutput: progress });
+    if (result.code !== 0) throw processError(result, '补全版本历史失败，无法按分支范围审计；可改用“此提交”或“整仓”');
+  }
 
   async function importAndStart(input, progress, signal) {
     const check = () => { if (signal?.aborted) throw new ProjectImportError('导入已取消', 499); };
@@ -259,7 +282,7 @@ export function createProjectImporter({
         }
       }
       if (exists) {
-        progress('正在检查已有仓库，保留当前内容');
+        progress('正在检查已有仓库');
         const origin = await gitValue(run, target, ['remote', 'get-url', 'origin']);
         if (!origin) throw new ProjectImportError('目标目录已存在但不是 Git 仓库，请换一个项目标识', 409);
         if (repositoryIdentity(origin) !== repositoryIdentity(request.source)) {
@@ -267,29 +290,65 @@ export function createProjectImporter({
         }
         const existingCommit = await gitValue(run, target, ['rev-parse', '--verify', 'HEAD']);
         if (!existingCommit) throw new ProjectImportError('现有目录没有有效提交且包含其他内容，请检查目录或更换项目标识', 409);
-        if (request.commit && request.commit !== existingCommit) throw new ProjectImportError('现有目录属于另一个提交版本，请使用另一个项目标识以保留已有源码', 409);
-        if (request.branch && !request.commit) {
-          throw new ProjectImportError('该仓库已经导入，不会切换或覆盖现有分支；新分支请使用另一个项目标识', 409);
+        const sameCommit = Boolean(request.commit && request.commit === existingCommit);
+        if (request.commit && sameCommit && request.auditScope === 'commit') {
+          const shallow = await gitValue(run, target, ['rev-parse', '--is-shallow-repository']);
+          if (shallow === 'true') {
+            progress('正在补全父提交，用于计算本次提交差异');
+            const deepened = await run('git', ['-C', target, 'fetch', '--progress', '--no-tags', '--depth', '2', 'origin', request.commit], { cwd: repoRoot, timeout: 0, idleTimeout: 180000, onOutput: progress });
+            if (deepened.code !== 0) progress('未能补全父提交，本次只按受影响或范围外记录候选');
+          }
         }
+        if (request.commit && !sameCommit) {
+          await ensureCleanWorkingTree(run, target);
+          if (request.auditScope === 'branch') await unshallow(run, target, progress, '按分支范围审计');
+          progress(`正在切换已有仓库到提交：${request.commit.slice(0, 8)}`);
+          const fetched = await run('git', ['-C', target, 'fetch', '--progress', '--no-tags', ...(request.auditScope === 'branch' ? [] : ['--depth', '2']), 'origin', request.commit], { cwd: repoRoot, timeout: 0, idleTimeout: 180000, onOutput: progress });
+          if (fetched.code !== 0) throw processError(fetched, '下载所选提交版本失败');
+          const checked = await run('git', ['-C', target, 'checkout', '--detach', request.commit], { timeout: 45000 });
+          if (checked.code !== 0) throw processError(checked, '切换所选提交版本失败');
+        } else if (!request.commit && request.branch) {
+          await ensureCleanWorkingTree(run, target);
+          if (request.auditScope === 'branch') await unshallow(run, target, progress, '按分支范围审计');
+          progress(`正在切换已有仓库到分支：${request.branch}`);
+          const fetched = await run('git', ['-C', target, 'fetch', '--progress', '--no-tags', 'origin', request.branch], { cwd: repoRoot, timeout: 0, idleTimeout: 180000, onOutput: progress });
+          if (fetched.code !== 0) throw processError(fetched, '下载所选分支失败');
+          const checked = await run('git', ['-C', target, 'checkout', '-B', request.branch, 'FETCH_HEAD'], { timeout: 45000 });
+          if (checked.code !== 0) throw processError(checked, '切换所选分支失败');
+        }
+        if (request.auditScope === 'branch') await unshallow(run, target, progress, '按分支范围审计');
       } else {
         progress('正在下载仓库' + (request.commit ? `，提交：${request.commit.slice(0, 8)}` : request.branch ? `，分支：${request.branch}` : '，使用默认分支'));
         createdTarget = true;
         if (request.commit) {
-          await fsp.mkdir(target, { recursive: true });
-          for (const args of [
-            ['init', target],
-            ['-C', target, 'remote', 'add', 'origin', request.source],
-            ['-C', target, 'fetch', '--progress', '--depth', '1', 'origin', request.commit],
-            ['-C', target, 'checkout', '--detach', request.commit]
-          ]) {
-            const result = await run('git', args, { cwd: repoRoot, timeout: args.includes('fetch') || args[0] === 'clone' ? 0 : 45000, idleTimeout: args.includes('fetch') || args[0] === 'clone' ? 180000 : 0, onOutput: progress });
-            if (result.code !== 0) throw processError(result, '下载所选提交版本失败');
+          if (request.auditScope === 'branch') {
+            // 分支范围需要完整历史才能计算合并基点，改用完整克隆。
+            const cloned = await run('git', ['clone', '--progress', '--no-checkout', '--', request.source, target], { cwd: repoRoot, timeout: 0, idleTimeout: 180000, onOutput: progress });
+            if (cloned.code !== 0) throw processError(cloned, 'GitHub 仓库克隆失败');
+            const checked = await run('git', ['-C', target, 'checkout', '--detach', request.commit], { timeout: 45000 });
+            if (checked.code !== 0) throw processError(checked, '切换所选提交版本失败');
+          } else {
+            await fsp.mkdir(target, { recursive: true });
+            for (const args of [
+              ['init', target],
+              ['-C', target, 'remote', 'add', 'origin', request.source],
+              ['-C', target, 'fetch', '--progress', '--depth', '2', 'origin', request.commit],
+              ['-C', target, 'checkout', '--detach', request.commit]
+            ]) {
+              const result = await run('git', args, { cwd: repoRoot, timeout: args.includes('fetch') || args[0] === 'clone' ? 0 : 45000, idleTimeout: args.includes('fetch') || args[0] === 'clone' ? 180000 : 0, onOutput: progress });
+              if (result.code !== 0) throw processError(result, '下载所选提交版本失败');
+            }
           }
           const actual = await gitValue(run, target, ['rev-parse', '--verify', 'HEAD']);
           if (actual !== request.commit) throw new ProjectImportError('下载后的提交版本与所选版本不一致', 502);
         } else {
-          const args = ['clone', '--progress', '--depth', '1', '--single-branch'];
-          if (request.branch) args.push('--branch', request.branch);
+          const args = ['clone', '--progress'];
+          if (request.auditScope === 'branch') {
+            if (request.branch) args.push('--branch', request.branch);
+          } else {
+            args.push('--depth', '1', '--single-branch');
+            if (request.branch) args.push('--branch', request.branch);
+          }
           args.push('--', request.source, target);
           const cloned = await run('git', args, { cwd: repoRoot, timeout: args.includes('fetch') || args[0] === 'clone' ? 0 : 45000, idleTimeout: args.includes('fetch') || args[0] === 'clone' ? 180000 : 0, onOutput: progress });
           if (cloned.code !== 0) throw processError(cloned, 'GitHub 仓库克隆失败');
@@ -337,6 +396,7 @@ export function createProjectImporter({
       commit,
       branch: currentBranch === 'HEAD' ? 'detached' : currentBranch,
       clone_time: timestamp,
+      scope: request.scope,
       action: request.kind === 'github' ? 'imported-github' : 'imported-local',
       status: 'ok'
     };
@@ -347,7 +407,7 @@ export function createProjectImporter({
 
     check();
     progress('项目已登记，正在启动完整审计');
-    const launch=auditCommand(target,request.project,auditRunDir);
+    const launch=auditCommand(target,request.project,auditRunDir,request.scope);
     const started = await run(launch.command,launch.args,{cwd:repoRoot,timeout:45000,onOutput:progress});
     if (started.code !== 0) throw processError(started, '项目已导入，但完整审计启动失败');
 
@@ -401,7 +461,7 @@ export function createProjectImporter({
     const id = runId(now);
     const directory = path.join(repoRoot, 'runs', project, id);
     if (fs.existsSync(directory) || fs.existsSync(`${directory}.meta`)) throw new ProjectImportError('请稍后重试，避免重复启动', 409);
-    const launch=auditCommand(target,project,directory);
+    const launch=auditCommand(target,project,directory,registered.scope || {mode:'full'});
     const result = await execute(launch.command,launch.args,{cwd:repoRoot,timeout:45000});
     if (result.code !== 0) throw processError(result, '审计启动失败');
     return {ok:true,project,name:readJson(projectsFile).projects?.[project]?.name || project,runId:id,runDir:directory,pipeline:'full'};

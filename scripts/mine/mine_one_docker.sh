@@ -131,6 +131,13 @@ fi
 
 CONTAINER_NAME="${MYGOLDMINE_CONTAINER_NAME:-mygoldmine-${PROJECT}-$$}"
 SANDBOX_CONTAINER="${SANDBOX_CONTAINER:-}"
+AUDIT_SCOPE_DIR="${AUDIT_SCOPE_DIR:-}"
+if [ -z "$AUDIT_SCOPE_DIR" ] && [ -f "$RUN_DIR/scope.json" ]; then
+    AUDIT_SCOPE_DIR="$RUN_DIR"
+fi
+if [ -n "$AUDIT_SCOPE_DIR" ] && [ ! -f "$AUDIT_SCOPE_DIR/scope.json" ]; then
+    AUDIT_SCOPE_DIR=""
+fi
 
 docker_cmd() {
     local -a c=(docker run --rm)
@@ -148,6 +155,10 @@ docker_cmd() {
     if [ -n "$CUSTOM_PROMPT" ]; then
         c+=(--mount "type=bind,src=${CUSTOM_PROMPT},dst=/opt/custom-audit-prompt.txt,readonly")
         c+=(-e "CUSTOM_PROMPT_FILE=/opt/custom-audit-prompt.txt")
+    fi
+    if [ -n "$AUDIT_SCOPE_DIR" ]; then
+        c+=(--mount "type=bind,src=${AUDIT_SCOPE_DIR},dst=/opt/audit-scope,readonly")
+        c+=(-e "AUDIT_SCOPE_DIR=/opt/audit-scope" -e "AUDIT_SCOPE_FILE=/opt/audit-scope/scope.json")
     fi
     if [ -n "${RSI_REPAIR_CONTEXT_FILE:-}" ]; then
         c+=(--mount "type=bind,src=${RSI_REPAIR_CONTEXT_FILE},dst=/opt/rsi-candidate-context.md,readonly")
@@ -287,11 +298,21 @@ if [ -n "$SANDBOX_CONTAINER" ]; then
         docker cp "$STAGE_SKILL_BASELINE" "$SANDBOX_CONTAINER:$baseline_target" >/dev/null || die "无法传入技能版本快照" 5
     fi
     log "进入持久沙箱: project=$PROJECT container=$SANDBOX_CONTAINER timeout=${TIMEOUT}s model=$CLAUDE_MODEL"
+    SCOPE_CONTAINER_DIR=""
+    if [ -n "$AUDIT_SCOPE_DIR" ]; then
+        SCOPE_CONTAINER_DIR="/tmp/mygoldmine-audit-scope-$$"
+        docker exec "$SANDBOX_CONTAINER" mkdir -p "$SCOPE_CONTAINER_DIR" >/dev/null 2>&1 \
+            || die "无法在持久沙箱中创建范围目录" 5
+        docker cp "$AUDIT_SCOPE_DIR/." "$SANDBOX_CONTAINER:$SCOPE_CONTAINER_DIR" >/dev/null 2>&1 \
+            || die "无法把审计范围传入持久沙箱" 5
+    fi
     docker exec --workdir /workspace/repo \
         -e MYGOLDMINE_HOME=/opt/mygoldmine \
         -e TARGET_DIR=/target -e WORK_DIR=/workspace/repo -e WORKSPACE_PREPARED=1 \
         -e STAGE_SKILL_OVERRIDE="${STAGE_SKILL_OVERRIDE:-}" -e STAGE_SKILL_BASELINE="$baseline_target" \
         -e RUN_DIR="$RUN_DIR" -e PROJECT="$PROJECT" \
+        -e AUDIT_SCOPE_DIR="$SCOPE_CONTAINER_DIR" \
+        -e AUDIT_SCOPE_FILE="${SCOPE_CONTAINER_DIR:+$SCOPE_CONTAINER_DIR/scope.json}" \
         -e TIMEOUT="$TIMEOUT" -e AUDIT_IDLE_TIMEOUT="${AUDIT_IDLE_TIMEOUT:-180}" \
         -e AUDIT_TOOL_IDLE_TIMEOUT="${AUDIT_TOOL_IDLE_TIMEOUT:-1800}" \
         -e MODEL="$CLAUDE_MODEL" -e AGENT="$AGENT" \
