@@ -262,6 +262,43 @@ test('本地仓库按所选标签以分离头指针切换', async () => {
   await fsp.rm(repoRoot, { recursive: true, force: true });
 });
 
+test('本地仓库按粘贴的完整提交编号切换', async () => {
+  const { repoRoot, source } = await fixture();
+  const calls = [];
+  const sha = 'e1ee081d3223bd2150425ddb9487b5e9f4ccff26';
+  const execute = async (command, args) => {
+    calls.push([command, args]);
+    if (args.includes('status')) return { code: 0, stdout: '', stderr: '' };
+    if (args.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('--is-shallow-repository')) return { code: 0, stdout: 'false\n', stderr: '' };
+    if (args.includes('cat-file')) return { code: 0, stdout: 'commit\n', stderr: '' };
+    if (args.includes('--abbrev-ref')) return { code: 0, stdout: 'HEAD\n', stderr: '' };
+    if (args.includes('HEAD')) return { code: 0, stdout: `${sha}\n`, stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const importer = createProjectImporter({ repoRoot, execute });
+  const result = await importer.import({ kind: 'local', source, project: 'local-commit', ref: sha, refKind: 'commit', auditScope: 'full' });
+  const checkout = calls.find(([, args]) => args.includes('checkout'));
+  assert.deepEqual(checkout[1].slice(-3), ['checkout', '--detach', sha]);
+  assert.equal(result.commit, sha);
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
+test('本地缺少短提交编号时提示粘贴完整编号', async () => {
+  const { repoRoot, source } = await fixture();
+  const execute = async (command, args) => {
+    if (args.includes('status')) return { code: 0, stdout: '', stderr: '' };
+    if (args.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('--is-shallow-repository')) return { code: 0, stdout: 'false\n', stderr: '' };
+    if (args.includes('cat-file')) return { code: 1, stdout: '', stderr: 'missing' };
+    if (args.includes('HEAD')) return { code: 0, stdout: `${'a'.repeat(40)}\n`, stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const importer = createProjectImporter({ repoRoot, execute });
+  await assert.rejects(importer.import({ kind: 'local', source, project: 'local-short', ref: 'e1ee081', refKind: 'commit', auditScope: 'full' }), /完整 40 位/);
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
 test('GitHub 导入浅克隆指定分支并启动完整审计', async () => {
   const { repoRoot } = await fixture();
   const calls = [];

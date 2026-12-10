@@ -275,6 +275,7 @@ export function createProjectImporter({
     } else {
       const exists = (await run('git', ['-C', target, 'cat-file', '-e', `${ref}^{commit}`], { timeout: 30000 })).code === 0;
       if (!exists) {
+        if (ref.length < 40) throw new ProjectImportError('本地没有这个提交，请粘贴完整 40 位提交编号后再试', 422);
         const fetched = await run('git', ['-C', target, 'fetch', '--progress', '--no-tags', ...depth, 'origin', ref], { timeout: 0, idleTimeout: 180000, onOutput: progress });
         if (fetched.code !== 0) throw processError(fetched, '下载所选版本失败');
       }

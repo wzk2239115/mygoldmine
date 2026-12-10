@@ -463,6 +463,7 @@ async function main(root, fixture, receiptTestKey) {
     }
     assert.ok(await cdp.evaluate("[...document.querySelectorAll('#project-import-local-ref option')].some((option) => option.value === 'branch:main')"));
     assert.equal(await cdp.evaluate("document.querySelector('#project-import-local-ref').value.startsWith('commit:')"), true);
+    assert.equal(await cdp.evaluate("Boolean(document.querySelector('input[aria-label=\"指定提交编号\"]'))"), true);
     await cdp.evaluate("document.querySelector('input[aria-label=\"本地目录路径\"]').select()");
     await cdp.evaluate("document.querySelector('.project-directory-picker-trigger').click()");
     for (let index = 0; index < 30; index += 1) {

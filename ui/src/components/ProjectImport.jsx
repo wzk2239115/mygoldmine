@@ -25,6 +25,7 @@ export default function ProjectImport({ onImported }) {
   const [localRefsLoading, setLocalRefsLoading] = useState(false);
   const [localRefsError, setLocalRefsError] = useState('');
   const [localRef, setLocalRef] = useState('');
+  const [localCommit, setLocalCommit] = useState('');
   const [localRefsReload, setLocalRefsReload] = useState(0);
   const sourceByKind = useRef({ github: '', local: '' });
   const [pickerQuery, setPickerQuery] = useState('');
@@ -62,6 +63,7 @@ export default function ProjectImport({ onImported }) {
     setLocalRepoError('');
     setLocalRepoLoading(false);
     setLocalRef('');
+    setLocalCommit('');
     const target = source.trim();
     if (!open || kind !== 'local' || !target.startsWith('/')) return undefined;
     let cancelled = false;
@@ -191,6 +193,7 @@ export default function ProjectImport({ onImported }) {
     setSource(nextSource);
     setAuditScope('commit');
     setLocalRef('');
+    setLocalCommit('');
     setError('');
     setImportInfo([]);
     directoryRequest.current += 1;
@@ -202,6 +205,7 @@ export default function ProjectImport({ onImported }) {
   const localBranches = localRefs?.branches || [];
   const localTags = localRefs?.tags || [];
   const localCommits = (localRefs?.commits || []).filter((item) => item.sha !== localRepo?.head);
+  const localCommitInvalid = Boolean(localCommit.trim()) && !/^[a-f0-9]{7,40}$/i.test(localCommit.trim());
 
   const close = () => {
     if (busy) { importController.current?.abort(); return; }
@@ -220,8 +224,15 @@ export default function ProjectImport({ onImported }) {
     setError('');
     try {
       const scope = { auditScope, scopeBase: auditScope === 'branch' ? scopeBase : '' };
+      const customCommit = localCommit.trim().toLowerCase();
       const refPayload = (() => {
-        if (kind !== 'local' || !localRef) return {};
+        if (kind !== 'local') return {};
+        if (customCommit) {
+          if (!/^[a-f0-9]{7,40}$/.test(customCommit)) throw new Error('提交编号必须是 7 到 40 位十六进制字符');
+          if (localRepo?.head === customCommit) return {};
+          return { ref: customCommit, refKind: 'commit' };
+        }
+        if (!localRef) return {};
         const index = localRef.indexOf(':');
         const refKind = localRef.slice(0, index);
         const ref = localRef.slice(index + 1);
@@ -238,6 +249,7 @@ export default function ProjectImport({ onImported }) {
       setCommit('');
       setScopeBase('');
       setLocalRef('');
+      setLocalCommit('');
       await onImported(result);
     } catch (submitError) {
       setError(importController.current?.signal.aborted ? '已请求取消导入，服务器正在停止任务并清理本次新建内容。' : submitError.message);
@@ -393,7 +405,7 @@ export default function ProjectImport({ onImported }) {
                 <div className="project-import-field">
                   <label htmlFor="project-import-local-ref">审计版本</label>
                   <div className="project-import-branch-row">
-                    <select id="project-import-local-ref" aria-label="审计版本" disabled={busy || localRefsLoading} value={localRef} onChange={(event) => setLocalRef(event.target.value)}>
+                    <select id="project-import-local-ref" aria-label="审计版本" disabled={busy || localRefsLoading} value={localRef} onChange={(event) => { setLocalRef(event.target.value); setLocalCommit(''); }}>
                       <option value={`commit:${localRepo.head}`}>当前提交 {localRepo.head.slice(0, 8)}</option>
                       {localBranches.length ? <optgroup label="分支">
                         {localBranches.map((item) => <option key={`branch:${item.name}`} value={`branch:${item.name}`}>
@@ -415,6 +427,17 @@ export default function ProjectImport({ onImported }) {
                       <RefreshCw size={14} className={cx(localRefsLoading && 'is-spinning')} aria-hidden="true" />
                     </button>
                   </div>
+                  <input
+                    id="project-import-local-commit"
+                    aria-label="指定提交编号"
+                    disabled={busy}
+                    value={localCommit}
+                    onChange={(event) => setLocalCommit(event.target.value)}
+                    placeholder="或粘贴提交编号（7-40 位十六进制），优先于上方版本"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  {localCommitInvalid ? <small className="project-import-branch-error" role="alert">提交编号必须是 7 到 40 位十六进制字符。</small> : null}
                   <small>导入时会切换到所选版本，要求工作区干净；默认审计当前检出的提交。{localRepo.shallow && !localRefsLoading ? ' 当前是浅克隆，分支和标签可能不全。' : ''}</small>
                   {localRefsError ? <small className="project-import-branch-error" role="alert">读取版本列表失败：{localRefsError}，仍可按当前提交导入。</small> : null}
                 </div>
@@ -465,7 +488,7 @@ export default function ProjectImport({ onImported }) {
               </div>
               <footer className="project-import-actions">
                 <button type="button" className="button" onClick={close}>取消</button>
-                <button type="submit" className="button is-primary" disabled={busy || pickerLoading || (kind === 'github' ? (commitsLoading || !commit) : !source.startsWith('/'))} aria-busy={busy}>
+                <button type="submit" className="button is-primary" disabled={busy || pickerLoading || (kind === 'github' ? (commitsLoading || !commit) : (!source.startsWith('/') || localCommitInvalid))} aria-busy={busy}>
                   <RefreshCw size={14} className={cx(busy && 'is-spinning')} aria-hidden="true" />
                   {busy ? '正在导入并启动…' : '导入并启动完整审计'}
                 </button>
