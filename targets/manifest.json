@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-05T14:23:30.706Z",
-  "targets_dir": "/home/wzk/mygoldmine/targets",
+  "generated_at": "2026-12-10T09:33:38.983Z",
+  "targets_dir": "/Users/wzk/Desktop/mygoldmine/targets",
   "shallow": true,
   "depth": 1,
   "projects": {
@@ -26,6 +26,21 @@
       "commit": "174888fcf4b65dea032566a02fd16c5f76fb5b5b",
       "branch": "main",
       "clone_time": "2026-11-05T14:23:30.706Z",
+      "action": "imported-local",
+      "status": "ok"
+    },
+    "langflow": {
+      "url": "https://github.com/langflow-ai/langflow.git",
+      "path": "/Users/wzk/Desktop/mygoldmine/targets/langflow",
+      "commit": "e1ee081d3223bd2150425ddb9487b5e9f4ccff26",
+      "branch": "detached",
+      "clone_time": "2026-12-10T09:33:38.983Z",
+      "scope": {
+        "mode": "full",
+        "base": "",
+        "head": "e1ee081d3223bd2150425ddb9487b5e9f4ccff26",
+        "compareBase": false
+      },
       "action": "imported-local",
       "status": "ok"
     }

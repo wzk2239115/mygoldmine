@@ -1424,6 +1424,13 @@
       "logo": "/logos/verl.png",
       "icon": "layers",
       "tone": "ink"
+    },
+    "langflow": {
+      "name": "langflow",
+      "url": "https://github.com/langflow-ai/langflow.git",
+      "logo": "",
+      "icon": "layers",
+      "tone": "ink"
     }
   }
 }
