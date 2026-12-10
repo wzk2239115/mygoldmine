@@ -21,6 +21,11 @@ export default function ProjectImport({ onImported }) {
   const [localRepo, setLocalRepo] = useState(null);
   const [localRepoLoading, setLocalRepoLoading] = useState(false);
   const [localRepoError, setLocalRepoError] = useState('');
+  const [localRefs, setLocalRefs] = useState(null);
+  const [localRefsLoading, setLocalRefsLoading] = useState(false);
+  const [localRefsError, setLocalRefsError] = useState('');
+  const [localRef, setLocalRef] = useState('');
+  const [localRefsReload, setLocalRefsReload] = useState(0);
   const sourceByKind = useRef({ github: '', local: '' });
   const [pickerQuery, setPickerQuery] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -49,12 +54,14 @@ export default function ProjectImport({ onImported }) {
   const commitRequest = useRef(0);
   const directoryRequest = useRef(0);
   const localRepoRequest = useRef(0);
+  const localRefsRequest = useRef(0);
 
   useEffect(() => {
     const requestId = ++localRepoRequest.current;
     setLocalRepo(null);
     setLocalRepoError('');
     setLocalRepoLoading(false);
+    setLocalRef('');
     const target = source.trim();
     if (!open || kind !== 'local' || !target.startsWith('/')) return undefined;
     let cancelled = false;
@@ -64,6 +71,7 @@ export default function ProjectImport({ onImported }) {
         const payload = await api.localRepo(target);
         if (cancelled || requestId !== localRepoRequest.current) return;
         setLocalRepo(payload);
+        setLocalRef(payload.isGit && payload.head ? `commit:${payload.head}` : '');
         if (!payload.isGit || !payload.head) setAuditScope('full');
       } catch (loadError) {
         if (!cancelled && requestId === localRepoRequest.current) setLocalRepoError(loadError.message);
@@ -76,6 +84,32 @@ export default function ProjectImport({ onImported }) {
       window.clearTimeout(timer);
     };
   }, [open, kind, source]);
+
+  useEffect(() => {
+    const requestId = ++localRefsRequest.current;
+    setLocalRefs(null);
+    setLocalRefsError('');
+    setLocalRefsLoading(false);
+    if (!open || kind !== 'local' || !localRepo?.isGit || !localRepo.head) return undefined;
+    const target = source.trim();
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setLocalRefsLoading(true);
+      try {
+        const payload = await api.localRefs(target);
+        if (cancelled || requestId !== localRefsRequest.current) return;
+        setLocalRefs(payload);
+      } catch (loadError) {
+        if (!cancelled && requestId === localRefsRequest.current) setLocalRefsError(loadError.message);
+      } finally {
+        if (!cancelled && requestId === localRefsRequest.current) setLocalRefsLoading(false);
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, kind, source, localRepo?.head, localRefsReload]);
 
   useEffect(() => {
     const requestId = ++commitRequest.current;
@@ -156,6 +190,7 @@ export default function ProjectImport({ onImported }) {
     setKind(nextKind);
     setSource(nextSource);
     setAuditScope('commit');
+    setLocalRef('');
     setError('');
     setImportInfo([]);
     directoryRequest.current += 1;
@@ -164,6 +199,9 @@ export default function ProjectImport({ onImported }) {
   };
   const visibleDirectories = pickerEntries.filter((entry) => entry.name.toLocaleLowerCase().includes(pickerQuery.trim().toLocaleLowerCase()));
   const localNotGit = kind === 'local' && Boolean(localRepo) && (!localRepo.isGit || !localRepo.head);
+  const localBranches = localRefs?.branches || [];
+  const localTags = localRefs?.tags || [];
+  const localCommits = (localRefs?.commits || []).filter((item) => item.sha !== localRepo?.head);
 
   const close = () => {
     if (busy) { importController.current?.abort(); return; }
@@ -182,7 +220,16 @@ export default function ProjectImport({ onImported }) {
     setError('');
     try {
       const scope = { auditScope, scopeBase: auditScope === 'branch' ? scopeBase : '' };
-      const result = await api.importWithProgress({ kind, source, project, commit: kind === 'github' ? commit : '', ...scope }, (item) => {
+      const refPayload = (() => {
+        if (kind !== 'local' || !localRef) return {};
+        const index = localRef.indexOf(':');
+        const refKind = localRef.slice(0, index);
+        const ref = localRef.slice(index + 1);
+        if (!ref || !['branch', 'tag', 'commit'].includes(refKind)) return {};
+        if (refKind === 'commit' && localRepo?.head === ref) return {};
+        return { ref, refKind };
+      })();
+      const result = await api.importWithProgress({ kind, source, project, commit: kind === 'github' ? commit : '', ...scope, ...refPayload }, (item) => {
         setImportInfo((current) => [...current, item].slice(-150));
       }, importController.current.signal);
       setOpen(false);
@@ -190,6 +237,7 @@ export default function ProjectImport({ onImported }) {
       setProject('');
       setCommit('');
       setScopeBase('');
+      setLocalRef('');
       await onImported(result);
     } catch (submitError) {
       setError(importController.current?.signal.aborted ? '已请求取消导入，服务器正在停止任务并清理本次新建内容。' : submitError.message);
@@ -341,6 +389,36 @@ export default function ProjectImport({ onImported }) {
                   {commitsError ? <small className="project-import-branch-error" role="alert">读取提交版本失败：{commitsError}，请重试。</small> : null}
                 </div>
               ) : null}
+              {kind === 'local' && localRepo?.isGit && localRepo.head ? (
+                <div className="project-import-field">
+                  <label htmlFor="project-import-local-ref">审计版本</label>
+                  <div className="project-import-branch-row">
+                    <select id="project-import-local-ref" aria-label="审计版本" disabled={busy || localRefsLoading} value={localRef} onChange={(event) => setLocalRef(event.target.value)}>
+                      <option value={`commit:${localRepo.head}`}>当前提交 {localRepo.head.slice(0, 8)}</option>
+                      {localBranches.length ? <optgroup label="分支">
+                        {localBranches.map((item) => <option key={`branch:${item.name}`} value={`branch:${item.name}`}>
+                          分支 {item.name}{item.local ? '' : '（远端）'} · {item.sha.slice(0, 8)}
+                        </option>)}
+                      </optgroup> : null}
+                      {localTags.length ? <optgroup label="标签">
+                        {localTags.map((item) => <option key={`tag:${item.name}`} value={`tag:${item.name}`}>
+                          标签 {item.name} · {item.sha.slice(0, 8)}{item.date ? ` · ${new Date(item.date).toLocaleDateString('zh-CN')}` : ''}
+                        </option>)}
+                      </optgroup> : null}
+                      {localCommits.length ? <optgroup label="最近提交">
+                        {localCommits.map((item) => <option key={`commit:${item.sha}`} value={`commit:${item.sha}`}>
+                          {item.short} · {item.committedAt ? new Date(item.committedAt).toLocaleString('zh-CN', { hour12: false }) : ''} · {item.message}
+                        </option>)}
+                      </optgroup> : null}
+                    </select>
+                    <button type="button" className="icon-button is-small" title="刷新版本列表" aria-label="刷新版本列表" disabled={busy || localRefsLoading || !source.trim()} onClick={() => setLocalRefsReload((value) => value + 1)}>
+                      <RefreshCw size={14} className={cx(localRefsLoading && 'is-spinning')} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <small>导入时会切换到所选版本，要求工作区干净；默认审计当前检出的提交。{localRepo.shallow && !localRefsLoading ? ' 当前是浅克隆，分支和标签可能不全。' : ''}</small>
+                  {localRefsError ? <small className="project-import-branch-error" role="alert">读取版本列表失败：{localRefsError}，仍可按当前提交导入。</small> : null}
+                </div>
+              ) : null}
               <div className="project-import-field">
                 <span id="project-import-scope-label">审计范围</span>
                 <div className="project-import-scope" role="group" aria-labelledby="project-import-scope-label">
@@ -370,7 +448,7 @@ export default function ProjectImport({ onImported }) {
               <p className="project-import-note">
                 {kind === 'github'
                   ? '仅下载所选公开提交版本，不收集访问令牌。已有完整源码不会被覆盖，未完成下载会备份后重试。'
-                  : '直接审计服务器当前目录的检出内容，不复制源码，也不切换分支；如需其他版本，请先在目录中检出对应提交。非 Git 目录请选择整仓。'}
+                  : '直接审计服务器当前目录的检出内容，不复制源码；选择其他版本后会先在原目录切换（要求工作区干净）。非 Git 目录请选择整仓。'}
               </p>
               {error ? <div className="project-import-error" role="alert">{error}</div> : null}
 

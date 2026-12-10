@@ -25,7 +25,7 @@ import { parseAgentTopology } from './agent-topology.mjs';
 import { buildAgenticPipeline, latestPipelineWorkflow, nodeReceiptVersion } from './agentic-pipeline.mjs';
 import { readReceiptPublicKey, verifyReceiptSignature } from './receipt-signature.mjs';
 import { resolveAgenticTrace, traceSessionPath } from './agentic-traces.mjs';
-import { browseServerDirectory, inspectLocalRepo, normalizeProjectId, createGithubCommitLister, createGithubBranchLister, createProjectImporter } from './project-import.mjs';
+import { browseServerDirectory, inspectLocalRepo, listLocalRefs, normalizeProjectId, createGithubCommitLister, createGithubBranchLister, createProjectImporter } from './project-import.mjs';
 import { isLedgerV2, isVerified, latestOccurrences, stateForFinding } from './finding-ledger.mjs';
 import net from 'node:net';
 import fs from 'node:fs';
@@ -1382,6 +1382,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/targets/local-repo') {
       const body = await readBody(req);
       sendJson(res, 200, await inspectLocalRepo(body.path));
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/targets/local-refs') {
+      const body = await readBody(req);
+      sendJson(res, 200, await listLocalRefs(body.path));
       return;
     }
 

@@ -70,6 +70,13 @@ export function repositoryIdentity(value) {
   return raw.replace(/\.git$/i,'');
 }
 
+function isValidLocalRef(ref, kind) {
+  if (!ref || ref.startsWith('-') || /[\x00-\x20\x7f~^:?*\[\]\\]/.test(ref)) return false;
+  if (ref.includes('..') || ref.includes('//') || ref.startsWith('/') || ref.endsWith('/') || ref.endsWith('.') || ref.endsWith('.lock')) return false;
+  if (kind === 'commit') return /^[a-f0-9]{7,40}$/i.test(ref);
+  return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref) && !ref.split('/').some((part) => part === '' || part.startsWith('.'));
+}
+
 export function parseProjectImport(body = {}) {
   const kind = text(body.kind, 20);
   if (!['local', 'github'].includes(kind)) {
@@ -84,7 +91,7 @@ export function parseProjectImport(body = {}) {
     ? normalizeProjectId(body.project)
     : derivedProjectId(kind === 'github' ? source.name : path.basename(localPath));
   const branch = text(body.branch, 200);
-  if (kind === 'local' && branch) throw new ProjectImportError('本地目录直接使用当前内容，不需要填写分支');
+  if (kind === 'local' && branch) throw new ProjectImportError('本地目录通过版本选择切换分支，不需要单独填写分支');
   if (branch.startsWith('-') || /[\x00-\x20\x7f]/.test(branch)) {
     throw new ProjectImportError('分支名称无效');
   }
@@ -94,8 +101,21 @@ export function parseProjectImport(body = {}) {
   if (!['full', 'commit', 'branch'].includes(auditScope)) throw new ProjectImportError('审计范围必须是整仓、此提交或此分支');
   const scopeBase = text(body.scopeBase, 200);
   if (scopeBase.startsWith('-') || /[\x00-\x20\x7f]/.test(scopeBase)) throw new ProjectImportError('范围基线分支名称无效');
-  const scope = { mode: auditScope, base: scopeBase, head: auditScope === 'commit' ? commit : '', compareBase: body.compareBase === true };
-  return { kind, project, branch, ...(commit ? { commit } : {}), auditScope, scope, localPath, ...(source || {}) };
+  let localRef = '';
+  let localRefKind = '';
+  if (kind === 'local' && body.ref) {
+    localRefKind = text(body.refKind, 10);
+    if (!['branch', 'tag', 'commit'].includes(localRefKind)) throw new ProjectImportError('本地版本类型必须是分支、标签或提交');
+    localRef = text(body.ref, 200);
+    if (!isValidLocalRef(localRef, localRefKind)) throw new ProjectImportError('本地版本名称无效');
+    if (localRefKind === 'commit') localRef = localRef.toLowerCase();
+  }
+  const scopeHead = auditScope === 'commit' ? (kind === 'local' && localRefKind === 'commit' ? localRef : commit) : '';
+  const scope = { mode: auditScope, base: scopeBase, head: scopeHead, compareBase: body.compareBase === true };
+  return {
+    kind, project, branch, ...(commit ? { commit } : {}), auditScope, scope, localPath,
+    ...(localRef ? { localRef, localRefKind } : {}), ...(source || {})
+  };
 }
 
 export function executeProcess(command, args, { cwd, timeout = 600000, idleTimeout = 0, env = process.env, maxOutput = 65536, onOutput = () => {}, signal } = {}) {
@@ -230,6 +250,42 @@ export function createProjectImporter({
     if (result.code !== 0) throw processError(result, '补全版本历史失败，无法按分支范围审计；可改用“此提交”或“整仓”');
   }
 
+  async function switchLocalRef(run, target, request, progress) {
+    const ref = request.localRef;
+    const kind = request.localRefKind;
+    await ensureCleanWorkingTree(run, target);
+    if (request.auditScope === 'branch') await unshallow(run, target, progress, '按分支范围审计');
+    const shallow = (await gitValue(run, target, ['rev-parse', '--is-shallow-repository'])) === 'true';
+    const depth = shallow ? ['--depth', '1'] : [];
+    const label = { branch: '分支', tag: '标签', commit: '提交' }[kind] || '版本';
+    progress(`正在切换本地仓库到${label}：${ref}`);
+    let checked;
+    if (kind === 'branch') {
+      const localExists = await gitValue(run, target, ['rev-parse', '--verify', '--quiet', `refs/heads/${ref}`]);
+      if (localExists) {
+        checked = await run('git', ['-C', target, 'checkout', ref], { timeout: 60000, onOutput: progress });
+      } else {
+        const remoteExists = await gitValue(run, target, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${ref}`]);
+        if (!remoteExists) {
+          const fetched = await run('git', ['-C', target, 'fetch', '--progress', '--no-tags', ...depth, 'origin', ref], { timeout: 0, idleTimeout: 180000, onOutput: progress });
+          if (fetched.code !== 0) throw processError(fetched, '下载所选分支失败');
+        }
+        checked = await run('git', ['-C', target, 'checkout', '-B', ref, `origin/${ref}`], { timeout: 60000, onOutput: progress });
+      }
+    } else {
+      const exists = (await run('git', ['-C', target, 'cat-file', '-e', `${ref}^{commit}`], { timeout: 30000 })).code === 0;
+      if (!exists) {
+        const fetched = await run('git', ['-C', target, 'fetch', '--progress', '--no-tags', ...depth, 'origin', ref], { timeout: 0, idleTimeout: 180000, onOutput: progress });
+        if (fetched.code !== 0) throw processError(fetched, '下载所选版本失败');
+      }
+      checked = await run('git', ['-C', target, 'checkout', '--detach', ref], { timeout: 60000, onOutput: progress });
+    }
+    if (checked.code !== 0) throw processError(checked, '切换所选版本失败');
+    const head = await gitValue(run, target, ['rev-parse', '--verify', 'HEAD']);
+    if (!head) throw new ProjectImportError('切换版本后没有有效提交', 502);
+    progress(`已切换到 ${head.slice(0, 8)}`);
+  }
+
   async function importAndStart(input, progress, signal) {
     const check = () => { if (signal?.aborted) throw new ProjectImportError('导入已取消', 499); };
     check();
@@ -264,16 +320,24 @@ export function createProjectImporter({
         throw new ProjectImportError('本地目录不存在或不可读取');
       }
       sourceUrl = sanitizedRemote(await gitValue(run, target, ['remote', 'get-url', 'origin']));
-      if (request.auditScope !== 'full') {
-        const inside = await gitValue(run, target, ['rev-parse', '--is-inside-work-tree']);
-        if (inside !== 'true') {
-          throw new ProjectImportError('本地目录不是 Git 仓库，无法按提交或分支范围审计；请选择整仓范围', 409);
+      const inside = await gitValue(run, target, ['rev-parse', '--is-inside-work-tree']);
+      const needsGit = request.auditScope !== 'full' || Boolean(request.localRef);
+      if (inside !== 'true') {
+        if (needsGit) {
+          throw new ProjectImportError('本地目录不是 Git 仓库，无法选择版本或按提交范围审计；请选择整仓范围', 409);
         }
+      } else {
         const head = await gitValue(run, target, ['rev-parse', '--verify', 'HEAD']);
-        if (!head) {
-          throw new ProjectImportError('本地目录没有有效提交，无法按提交或分支范围审计；请选择整仓范围', 409);
+        if (!head && needsGit) {
+          throw new ProjectImportError('本地目录没有有效提交，无法选择版本或按提交范围审计；请选择整仓范围', 409);
         }
-        progress(`本地仓库当前提交：${head.slice(0, 8)}`);
+        if (request.localRef) {
+          await switchLocalRef(run, target, request, progress);
+        }
+        if (request.auditScope !== 'full' || request.localRef) {
+          const current = await gitValue(run, target, ['rev-parse', '--verify', 'HEAD']);
+          progress(`本地仓库当前提交：${current.slice(0, 8)}`);
+        }
       }
     } else {
       target = path.join(targetsRoot, request.project);
@@ -705,6 +769,66 @@ export async function inspectLocalRepo(requestedPath = '', { execute = executePr
     head,
     branch: branch === 'HEAD' ? 'detached' : branch,
     shallow: shallow === 'true'
+  };
+}
+
+export async function listLocalRefs(requestedPath = '', { limit = 30 } = {}, { execute = executeProcess } = {}) {
+  const requested = text(requestedPath, 1000);
+  if (!requested || !path.isAbsolute(requested)) throw new ProjectImportError('本地目录需要服务器上的绝对路径');
+  let resolved;
+  try {
+    resolved = await fsp.realpath(requested);
+    if (!(await fsp.stat(resolved)).isDirectory()) throw new Error('not a directory');
+  } catch {
+    throw new ProjectImportError('目录不存在或不可读取', 404);
+  }
+  const git = async (...args) => {
+    const result = await execute('git', ['-C', resolved, ...args], { timeout: 20000 });
+    return result.code === 0 ? result.stdout.trim() : '';
+  };
+  const inside = await git('rev-parse', '--is-inside-work-tree');
+  if (inside !== 'true') return { path: resolved, isGit: false, branches: [], tags: [], commits: [] };
+  const [head, branch, shallow, branchRaw, tagRaw, commitRaw] = await Promise.all([
+    git('rev-parse', '--verify', 'HEAD'),
+    git('rev-parse', '--abbrev-ref', 'HEAD'),
+    git('rev-parse', '--is-shallow-repository'),
+    git('for-each-ref', '--sort=-committerdate', '--format=%(refname)%1f%(objectname)%1f%(refname:short)%1f%(committerdate:iso-strict)%1f%(subject)', 'refs/heads', 'refs/remotes/origin'),
+    git('for-each-ref', '--sort=-creatordate', '--format=%(refname)%1f%(objectname)%1f%(refname:short)%1f%(creatordate:iso-strict)%1f%(subject)', 'refs/tags'),
+    git('log', '--all', '--date-order', '-n', String(Math.min(100, Math.max(1, Number(limit) || 30))), '--format=%H%x1f%h%x1f%cI%x1f%s')
+  ]);
+  const lines = (raw) => String(raw || '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const branches = new Map();
+  for (const line of lines(branchRaw)) {
+    const [refname, sha, short, date, subject] = line.split('\x1f');
+    if (!refname || !sha) continue;
+    if (refname.startsWith('refs/remotes/origin/')) {
+      const name = refname.slice('refs/remotes/origin/'.length);
+      if (!name || name === 'HEAD') continue;
+      const entry = branches.get(name);
+      if (entry?.local) continue;
+      branches.set(name, { name, sha, date: date || '', subject: subject || '', local: false });
+    } else if (refname.startsWith('refs/heads/')) {
+      const name = refname.slice('refs/heads/'.length);
+      branches.set(name, { name, sha, date: date || '', subject: subject || '', local: true });
+    }
+  }
+  const tags = lines(tagRaw).map((line) => {
+    const [refname, sha, name, date, subject] = line.split('\x1f');
+    return refname?.startsWith('refs/tags/') && sha ? { name: name || refname.slice(10), sha, date: date || '', subject: subject || '' } : null;
+  }).filter(Boolean);
+  const commits = lines(commitRaw).map((line) => {
+    const [sha, short, committedAt, message] = line.split('\x1f');
+    return sha ? { sha, short: short || sha.slice(0, 8), committedAt: committedAt || '', message: message || '', } : null;
+  }).filter(Boolean);
+  return {
+    path: resolved,
+    isGit: true,
+    head,
+    branch: branch === 'HEAD' ? 'detached' : branch,
+    shallow: shallow === 'true',
+    branches: [...branches.values()].sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true })),
+    tags,
+    commits
   };
 }
 

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
@@ -9,6 +10,7 @@ import {
   createGithubCommitLister,
   createProjectImporter,
   inspectLocalRepo,
+  listLocalRefs,
   normalizeProjectId,
   parseProjectImport
 } from '../server/project-import.mjs';
@@ -129,6 +131,114 @@ test('本地仓库信息读取当前提交并识别非 Git 目录', async () => 
   const plain = await inspectLocalRepo(source, { execute: async () => ({ code: 128, stdout: '', stderr: 'not a repo' }) });
   assert.deepEqual(plain, { path: source, isGit: false });
   await assert.rejects(inspectLocalRepo('relative/path', { execute }), /绝对路径/);
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
+test('本地导入接受分支、标签或提交作为审计版本', () => {
+  const base = { kind: 'local', source: '/tmp/repo', project: 'local-ref' };
+  assert.equal(parseProjectImport({ ...base, ref: 'main', refKind: 'branch' }).localRef, 'main');
+  assert.equal(parseProjectImport({ ...base, ref: 'v1.2.0', refKind: 'tag' }).localRefKind, 'tag');
+  assert.throws(() => parseProjectImport({ ...base, ref: 'bad ref', refKind: 'branch' }), /版本名称/);
+  assert.throws(() => parseProjectImport({ ...base, ref: 'main', refKind: 'range' }), /版本类型/);
+  assert.throws(() => parseProjectImport({ ...base, ref: '-delete', refKind: 'branch' }), /版本名称/);
+  const sha = 'a'.repeat(40);
+  assert.deepEqual(parseProjectImport({ ...base, ref: sha, refKind: 'commit', auditScope: 'commit' }).scope, {
+    mode: 'commit', base: '', head: sha, compareBase: false
+  });
+});
+
+test('本地仓库版本列表区分分支、标签和最近提交', async () => {
+  const { repoRoot, source } = await fixture();
+  const execute = async (command, args) => {
+    if (args.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('--abbrev-ref')) return { code: 0, stdout: 'dev\n', stderr: '' };
+    if (args.includes('--is-shallow-repository')) return { code: 0, stdout: 'false\n', stderr: '' };
+    if (args.includes('for-each-ref') && args.includes('refs/heads')) {
+      return { code: 0, stdout: [
+        'refs/remotes/origin/main\x1f' + 'b'.repeat(40) + '\x1forigin/main\x1f2025-02-20T10:00:00+00:00\x1fmain',
+        'refs/heads/dev\x1f' + 'a'.repeat(40) + '\x1fdev\x1f2025-02-25T10:00:00+00:00\x1fdev'
+      ].join('\n'), stderr: '' };
+    }
+    if (args.includes('for-each-ref') && args.includes('refs/tags')) {
+      return { code: 0, stdout: `refs/tags/1.2.0\x1f${'c'.repeat(40)}\x1f1.2.0\x1f2025-02-18T10:00:00+00:00\x1frelease`, stderr: '' };
+    }
+    if (args.includes('log')) {
+      return { code: 0, stdout: `${'a'.repeat(40)}\x1faaaaaaa\x1f2025-02-25T10:00:00+00:00\x1fdev commit`, stderr: '' };
+    }
+    if (args.includes('HEAD')) return { code: 0, stdout: `${'a'.repeat(40)}\n`, stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const info = await listLocalRefs(source, {}, { execute });
+  assert.equal(info.branch, 'dev');
+  assert.deepEqual(info.branches.map((branch) => [branch.name, branch.local]), [['dev', true], ['main', false]]);
+  assert.equal(info.tags[0].name, '1.2.0');
+  assert.equal(info.commits[0].short, 'aaaaaaa');
+  const plain = await listLocalRefs(source, {}, { execute: async () => ({ code: 128, stdout: '', stderr: 'not a repo' }) });
+  assert.equal(plain.isGit, false);
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
+test('本地仓库版本列表可读取真实分支', async () => {
+  const { repoRoot, source } = await fixture();
+  const git = (...args) => execFileSync('git', args, {
+    cwd: source,
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }
+  });
+  git('init', '-q', '-b', 'main');
+  await fsp.writeFile(path.join(source, 'app.py'), 'print(1)\n');
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'add', '-A');
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'init');
+  const info = await listLocalRefs(source);
+  assert.equal(info.branch, 'main');
+  assert.deepEqual(info.branches.map((branch) => [branch.name, branch.local]), [['main', true]]);
+  assert.equal(info.commits.length, 1);
+  assert.equal(info.commits[0].message, 'init');
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
+test('本地仓库按所选分支切换后启动审计', async () => {
+  const { repoRoot, source } = await fixture();
+  const calls = [];
+  const execute = async (command, args) => {
+    calls.push([command, args]);
+    if (args.includes('origin')) return { code: 0, stdout: 'https://github.com/acme/local.git\n', stderr: '' };
+    if (args.includes('status')) return { code: 0, stdout: '', stderr: '' };
+    if (args.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('--is-shallow-repository')) return { code: 0, stdout: 'false\n', stderr: '' };
+    if (args.some((arg) => arg.startsWith('refs/heads/'))) return { code: 0, stdout: 'branch-sha\n', stderr: '' };
+    if (args.includes('--abbrev-ref')) return { code: 0, stdout: 'dev\n', stderr: '' };
+    if (args.includes('HEAD')) return { code: 0, stdout: 'branch-sha\n', stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const importer = createProjectImporter({ repoRoot, execute });
+  const result = await importer.import({ kind: 'local', source, project: 'local-branch', ref: 'dev', refKind: 'branch' });
+  const checkout = calls.find(([, args]) => args.includes('checkout'));
+  assert.deepEqual(checkout[1].slice(-2), ['checkout', 'dev']);
+  assert.equal(result.commit, 'branch-sha');
+  const manifest = JSON.parse(await fsp.readFile(path.join(repoRoot, 'targets', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.projects['local-branch'].branch, 'dev');
+  await fsp.rm(repoRoot, { recursive: true, force: true });
+});
+
+test('本地仓库按所选标签以分离头指针切换', async () => {
+  const { repoRoot, source } = await fixture();
+  const calls = [];
+  const execute = async (command, args) => {
+    calls.push([command, args]);
+    if (args.includes('origin')) return { code: 0, stdout: 'https://github.com/acme/local.git\n', stderr: '' };
+    if (args.includes('status')) return { code: 0, stdout: '', stderr: '' };
+    if (args.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true\n', stderr: '' };
+    if (args.includes('--is-shallow-repository')) return { code: 0, stdout: 'false\n', stderr: '' };
+    if (args.includes('cat-file')) return { code: 0, stdout: 'commit\n', stderr: '' };
+    if (args.includes('--abbrev-ref')) return { code: 0, stdout: 'HEAD\n', stderr: '' };
+    if (args.includes('HEAD')) return { code: 0, stdout: 'tag-sha\n', stderr: '' };
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const importer = createProjectImporter({ repoRoot, execute });
+  const result = await importer.import({ kind: 'local', source, project: 'local-tag', ref: '1.2.0', refKind: 'tag', auditScope: 'full' });
+  const checkout = calls.find(([, args]) => args.includes('checkout'));
+  assert.deepEqual(checkout[1].slice(-3), ['checkout', '--detach', '1.2.0']);
+  assert.equal(result.branch, 'detached');
   await fsp.rm(repoRoot, { recursive: true, force: true });
 });
 

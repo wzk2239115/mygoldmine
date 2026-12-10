@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -438,6 +438,14 @@ async function main(root, fixture, receiptTestKey) {
     assert.equal(await cdp.evaluate("getComputedStyle(document.querySelector('.rail-button[aria-label=\"看板\"] .rail-tooltip')).visibility"), 'visible');
     assert.equal(await cdp.evaluate("document.querySelectorAll('.rail-button[aria-current=\"page\"]').length"), 1);
 
+    const localGit = path.join(root, 'local-git');
+    await mkdir(localGit, { recursive: true });
+    await writeFile(path.join(localGit, 'app.py'), 'print(1)\n');
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: localGit, env: gitEnv });
+    execFileSync('git', ['-c', 'user.name=system', '-c', 'user.email=system@example.com', 'add', '-A'], { cwd: localGit, env: gitEnv });
+    execFileSync('git', ['-c', 'user.name=system', '-c', 'user.email=system@example.com', 'commit', '-q', '-m', 'init'], { cwd: localGit, env: gitEnv });
+
     await cdp.evaluate("document.querySelector('.project-import-trigger').click()");
     await sleep(150);
     assert.equal(await cdp.evaluate("document.querySelectorAll('.project-import-dialog').length"), 1);
@@ -447,6 +455,15 @@ async function main(root, fixture, receiptTestKey) {
     await cdp.evaluate("document.querySelectorAll('.project-import-types button')[1].click()");
     assert.equal(await cdp.evaluate("document.querySelectorAll('.project-import-scope button').length"), 3);
     assert.equal(await cdp.evaluate("document.querySelector('.project-import-scope button[aria-pressed=\"true\"]').innerText"), '此提交');
+    await cdp.evaluate("document.querySelector('input[aria-label=\"本地目录路径\"]').focus()");
+    await cdp.send('Input.insertText', { text: localGit });
+    for (let index = 0; index < 60; index += 1) {
+      if (await cdp.evaluate("document.querySelectorAll('#project-import-local-ref option').length > 1")) break;
+      await sleep(100);
+    }
+    assert.ok(await cdp.evaluate("[...document.querySelectorAll('#project-import-local-ref option')].some((option) => option.value === 'branch:main')"));
+    assert.equal(await cdp.evaluate("document.querySelector('#project-import-local-ref').value.startsWith('commit:')"), true);
+    await cdp.evaluate("document.querySelector('input[aria-label=\"本地目录路径\"]').select()");
     await cdp.evaluate("document.querySelector('.project-directory-picker-trigger').click()");
     for (let index = 0; index < 30; index += 1) {
       if (await cdp.evaluate("document.querySelector('.directory-selection-path')?.innerText.startsWith('/')")) break;
